@@ -2180,6 +2180,10 @@ dependencies = [
 [[package]]
 name = "mp-overlay"
 version = "0.1.0"
+dependencies = [
+ "egui",
+ "mp-theme",
+]
 
 [[package]]
 name = "mp-search"
@@ -2210,6 +2214,7 @@ dependencies = [
  "mp-audio",
  "mp-cat",
  "mp-lyrics",
+ "mp-overlay",
  "mp-theme",
  "serde",
  "toml",

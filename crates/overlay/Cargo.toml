@@ -5,3 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+egui.workspace = true
+mp-theme = { path = "../theme" }

@@ -20,6 +20,8 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 lyrics_summary(app, &mut cols[1], &theme);
             });
             ui.add_space(12.0);
+            overlay_card(app, ui, &theme);
+            ui.add_space(12.0);
             output_card(app, ui, &theme);
         });
 }
@@ -222,4 +224,51 @@ fn output_card(app: &MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 );
             });
         });
+}
+
+fn overlay_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    card(theme).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("Оверлей").strong().color(c32(theme.text)));
+        ui.label(
+            RichText::new(
+                "Отдельное прозрачное окно поверх всех окон без рамки. Перерисовывается раз в секунду и не забирает фокус; перетаскивается за строку названия трека.",
+            )
+            .small()
+            .color(c32(theme.text_muted)),
+        );
+        ui.add_space(6.0);
+        ui.checkbox(
+            &mut app.overlay_config.visible,
+            "Показывать оверлей поверх всех окон",
+        );
+        ui.checkbox(
+            &mut app.overlay_config.click_through,
+            "Сквозные клики (мышь проходит сквозь оверлей)",
+        );
+        ui.checkbox(
+            &mut app.overlay_config.show_lyrics,
+            "Показывать строку текста в оверлее",
+        );
+        ui.horizontal(|ui| {
+            ui.spacing_mut().slider_width = 180.0;
+            ui.add(
+                egui::Slider::new(&mut app.overlay_config.opacity, 0.3..=1.0)
+                    .text("Непрозрачность карточки")
+                    .fixed_decimals(2),
+            );
+        });
+        if let Some([x, y]) = app.overlay_config.position {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("Позиция окна: {x:.0}, {y:.0}"))
+                        .small()
+                        .color(c32(theme.text_muted)),
+                );
+                if ui.small_button("Сбросить позицию").clicked() {
+                    app.overlay_config.position = None;
+                }
+            });
+        }
+    });
 }

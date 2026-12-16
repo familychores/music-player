@@ -3,12 +3,14 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::CreationContext;
 use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
 use mp_audio::{Effects, Player, Queue, TrackInfo};
 use mp_cat::CatAnimator;
+use mp_overlay::{LyricView, OverlayAction, OverlayConfig, OverlayModel, OverlayShared};
 use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
 use mp_theme::{Background, BuiltinTheme, Theme};
 
@@ -147,6 +149,10 @@ pub struct MusicPlayerApp {
     pub(crate) bpm_analyzing: bool,
     bpm_tx: Sender<BpmMsg>,
     bpm_rx: Receiver<BpmMsg>,
+    pub(crate) overlay_config: OverlayConfig,
+    overlay_shared: Arc<OverlayShared>,
+    overlay_tx: Sender<OverlayAction>,
+    overlay_rx: Receiver<OverlayAction>,
 }
 
 impl MusicPlayerApp {
@@ -154,12 +160,19 @@ impl MusicPlayerApp {
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let (bpm_tx, bpm_rx) = mpsc::channel();
+        let (overlay_tx, overlay_rx) = mpsc::channel();
         let player = Player::new(None);
         let devices = mp_audio::output_devices();
         let theme = BuiltinTheme::Night.theme();
         let theme_id = BuiltinTheme::Night.id().to_string();
         let theme_toml = theme.to_toml().unwrap_or_default();
         let fx_draft = player.effects().clone();
+        let overlay_config = OverlayConfig::default();
+        let overlay_shared = OverlayShared::new(
+            theme.clone(),
+            overlay_config.clone(),
+            OverlayModel::default(),
+        );
         let mut app = Self {
             player,
             queue: Queue::new(),
@@ -187,6 +200,10 @@ impl MusicPlayerApp {
             bpm_analyzing: false,
             bpm_tx,
             bpm_rx,
+            overlay_config,
+            overlay_shared,
+            overlay_tx,
+            overlay_rx,
         };
         if let Some(error) = app.player.error().map(str::to_string) {
             app.notify_error(format!("Аудиовыход: {error}"));
@@ -354,6 +371,54 @@ impl MusicPlayerApp {
         self.bpm = None;
         self.bpm_analyzing = true;
         workers::spawn_bpm_estimate(self.bpm_tx.clone(), path.to_path_buf());
+    }
+
+    fn poll_overlay(&mut self) {
+        while let Ok(action) = self.overlay_rx.try_recv() {
+            match action {
+                OverlayAction::TogglePlay => self.toggle_play(),
+                OverlayAction::Next => self.next(),
+                OverlayAction::Prev => self.prev(),
+                OverlayAction::Volume(volume) => {
+                    self.player.set_volume(volume.clamp(0.0, 1.0));
+                }
+                OverlayAction::ToggleMute => self.player.toggle_mute(),
+                OverlayAction::Close => self.overlay_config.visible = false,
+                OverlayAction::Moved([x, y]) => {
+                    self.overlay_config.position = Some([x, y]);
+                }
+            }
+        }
+    }
+
+    fn sync_overlay(&mut self, ctx: &Context) {
+        self.overlay_shared.set_theme(self.theme.clone());
+        self.overlay_shared.set_config(self.overlay_config.clone());
+        let position = self.player.position();
+        let lyric = if self.overlay_config.show_lyrics {
+            match &self.lyrics.kind {
+                Some(LyricsKind::Synced(lyrics)) => lyrics.line_at(position).map(|index| LyricView {
+                    text: lyrics.lines[index].text.clone(),
+                    fill: lyrics.line_progress(index, position),
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let model = OverlayModel {
+            title: self.meta.title.clone(),
+            artist: self.meta.artist.clone(),
+            position,
+            duration: self.player.duration(),
+            playing: self.player.is_playing(),
+            has_track: self.player.has_track(),
+            volume: self.player.volume(),
+            muted: self.player.is_muted(),
+            lyric,
+        };
+        self.overlay_shared.set_model(model);
+        mp_overlay::show(ctx, &self.overlay_shared, &self.overlay_tx);
     }
 
     fn poll_workers(&mut self) {
@@ -540,6 +605,21 @@ impl MusicPlayerApp {
                         .small()
                         .color(c32(theme.text_muted)),
                 );
+                let overlay_on = self.overlay_config.visible;
+                let overlay_label = if overlay_on {
+                    "Оверлей: вкл"
+                } else {
+                    "Оверлей: выкл"
+                };
+                if ui
+                    .selectable_label(overlay_on, overlay_label)
+                    .on_hover_text(
+                        "Отдельное прозрачное окно поверх всех окон. Перетаскивается за заголовок, перерисовывается раз в секунду.",
+                    )
+                    .clicked()
+                {
+                    self.overlay_config.visible = !overlay_on;
+                }
             });
         });
     }
@@ -704,6 +784,7 @@ impl MusicPlayerApp {
 impl eframe::App for MusicPlayerApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_workers();
+        self.poll_overlay();
         self.poll_playback();
         self.handle_shortcuts(ctx);
 
@@ -749,6 +830,7 @@ impl eframe::App for MusicPlayerApp {
 
         self.browser_window(ctx);
         self.notice_ui(ctx);
+        self.sync_overlay(ctx);
 
         let wait = if self.player.is_playing() {
             Duration::from_millis(50)

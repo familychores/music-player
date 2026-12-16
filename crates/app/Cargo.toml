@@ -19,4 +19,5 @@ mp-theme = { path = "../theme" }
 mp-audio = { path = "../audio" }
 mp-lyrics = { path = "../lyrics" }
 mp-cat = { path = "../cat" }
+mp-overlay = { path = "../overlay" }
 image.workspace = true
