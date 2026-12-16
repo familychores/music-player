@@ -5,3 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+serde.workspace = true
+toml.workspace = true
+# Direct pin only to keep the transitive toml_edit compatible with toml 0.8.19.
+toml_edit.workspace = true
