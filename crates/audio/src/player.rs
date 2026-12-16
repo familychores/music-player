@@ -8,6 +8,7 @@ use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
 use kira::sound::PlaybackState;
 use kira::{AudioManager, AudioManagerSettings, Decibels, Tween};
 
+use crate::effects::{render_effects, Effects};
 use crate::AudioError;
 
 /// Information about the track that is currently loaded.
@@ -77,6 +78,8 @@ pub struct Player {
     /// Playback tempo of the rendered audio relative to the original track
     /// (effects like slow/speed-up/nightcore change it).
     tempo: f32,
+    effects: Effects,
+    current_path: Option<PathBuf>,
 }
 
 impl Player {
@@ -92,6 +95,8 @@ impl Player {
             duration: 0.0,
             sample_rate: 0,
             tempo: 1.0,
+            effects: Effects::default(),
+            current_path: None,
         };
         player.reopen(device);
         player
@@ -123,7 +128,8 @@ impl Player {
         self.device_name.as_deref()
     }
 
-    /// Loads, decodes and starts playing a local file from the beginning.
+    /// Loads, decodes (and renders the active effects) and starts playing a
+    /// local file from the beginning.
     pub fn play_file(&mut self, path: &Path) -> Result<TrackInfo, AudioError> {
         let data = decode_file(path)?;
         let info = TrackInfo {
@@ -131,8 +137,52 @@ impl Player {
             duration_secs: data.duration().as_secs_f64(),
             sample_rate: data.sample_rate,
         };
-        self.play_data(data)?;
+        let rendered = render_effects(&data, &self.effects)?;
+        self.play_data(rendered)?;
+        // Display time stays in original-track time; `duration` excludes tails.
+        self.duration = info.duration_secs;
+        self.tempo = self.effects.tempo();
+        self.current_path = Some(path.to_path_buf());
         Ok(info)
+    }
+
+    /// The effect settings currently in use.
+    pub fn effects(&self) -> &Effects {
+        &self.effects
+    }
+
+    /// Path of the loaded track (if any).
+    pub fn current_path(&self) -> Option<&Path> {
+        self.current_path.as_deref()
+    }
+
+    /// Changes the effects and, if a track is loaded, re-renders it on the fly
+    /// keeping the playback position and pause state.
+    pub fn set_effects(&mut self, fx: Effects) -> Result<(), AudioError> {
+        let fx = fx.sanitized();
+        if fx == self.effects {
+            return Ok(());
+        }
+        self.effects = fx;
+        let Some(path) = self.current_path.clone() else {
+            return Ok(());
+        };
+        if !self.has_track() {
+            return Ok(());
+        }
+        let was_playing = self.is_playing();
+        let position = self.position();
+        let data = decode_file(&path)?;
+        let rendered = render_effects(&data, &self.effects)?;
+        self.play_data(rendered)?;
+        self.duration = data.duration().as_secs_f64();
+        self.tempo = self.effects.tempo();
+        self.current_path = Some(path);
+        self.seek_to(position);
+        if !was_playing {
+            self.pause();
+        }
+        Ok(())
     }
 
     /// Starts playing already decoded data, replacing the current sound.
@@ -161,6 +211,7 @@ impl Player {
         }
         self.duration = 0.0;
         self.tempo = 1.0;
+        self.current_path = None;
     }
 
     /// Whether decoded audio is loaded (playing or paused).

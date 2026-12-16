@@ -476,6 +476,11 @@ version = "0.1.0"
 dependencies = [
  "cpal",
  "kira",
+ "serde",
+ "toml",
+ "vf_audio",
+ "vf_audio-fx",
+ "vf_audio-player",
 ]
 
 [[package]]
@@ -1039,6 +1044,66 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
+
+[[package]]
+name = "vf_audio"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f73356f7c06e36d5a3850b6841c9b927cbfaa114430425ad980ba3f492f9f262"
+dependencies = [
+ "libc",
+ "vf_device",
+ "vf_event",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "vf_audio-dsp"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1820887d0e980adb4eb1d33e40961b2d910624a0db2763b51360dbd9eb275634"
+
+[[package]]
+name = "vf_audio-file"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5679980381175cb9663a1b27ff1d4eb7cfb54fcdd79f9ea973263e79e28470a1"
+dependencies = [
+ "vf_audio",
+]
+
+[[package]]
+name = "vf_audio-fx"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "318d087b0f72f677c8ed965fba003b512e1d3f888a3893617c6397729d366a0b"
+dependencies = [
+ "vf_audio",
+ "vf_audio-dsp",
+ "vf_audio-player",
+]
+
+[[package]]
+name = "vf_audio-player"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2774282aba20c553332a36e78976dcfee7a6205f68128a01c86eff59de29d8fc"
+dependencies = [
+ "vf_audio",
+ "vf_audio-file",
+]
+
+[[package]]
+name = "vf_device"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "28c38731723d9f9a169a82a8ee5af9eae520494a1d1ffaa3d0390466a5c4b4ae"
+
+[[package]]
+name = "vf_event"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b093071d0fa8fe92840282f370531559a0fc22d48224c97e5e8e188704d11833"
 
 [[package]]
 name = "walkdir"

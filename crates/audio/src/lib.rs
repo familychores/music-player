@@ -3,11 +3,14 @@
 //! * [`Player`] wraps kira: decoding of mp3/ogg/flac/wav files and playback
 //!   control (play/pause/seek/volume/mute).
 //! * [`Queue`] is the playlist model.
+//! * [`Effects`] / [`render_effects`] are the vf_audio-fx chain (stage 4).
 
+pub mod effects;
 pub mod queue;
 
 mod player;
 
+pub use effects::{render_effects, Effects, SpeedMode};
 pub use player::{output_devices, Player, TrackInfo};
 pub use queue::{is_supported_audio, Queue, SUPPORTED_EXTENSIONS};
 

@@ -7,3 +7,10 @@ license.workspace = true
 [dependencies]
 kira.workspace = true
 cpal.workspace = true
+serde.workspace = true
+vf_audio.workspace = true
+vf_audio-fx.workspace = true
+vf_audio-player.workspace = true
+
+[dev-dependencies]
+toml.workspace = true
