@@ -4,6 +4,7 @@ pub mod effects;
 pub mod lyrics;
 pub mod player;
 pub mod queue;
+pub mod themes;
 
 use egui::{
     pos2, vec2, Color32, CornerRadius, Frame, Painter, Pos2, Rect, Response, Sense, Shape, Stroke,

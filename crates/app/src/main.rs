@@ -4,6 +4,7 @@
 //! backgrounds, pixel-art cat, overlay viewport, online search and settings.
 
 mod app;
+mod background;
 mod browser;
 mod theme_ext;
 mod ui;

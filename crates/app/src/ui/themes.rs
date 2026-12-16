@@ -260,7 +260,6 @@ fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                         let parsed = parsed.sanitized();
                         app.theme = parsed;
                         app.theme_id = "custom".to_string();
-                        app.custom_theme = Some(app.theme_toml.clone());
                         app.notify("Пользовательская тема применена");
                     }
                     Err(error) => app.notify_error(format!("Ошибка темы: {error}")),

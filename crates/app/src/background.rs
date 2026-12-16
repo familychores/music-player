@@ -189,7 +189,7 @@ fn load_image(path: &PathBuf, dim: f32, blur: f32) -> Result<([usize; 2], Vec<u8
     let mut pixels = rgba.into_raw();
     if dim > 0.0 {
         let factor = 1.0 - dim.clamp(0.0, 1.0) * 0.75;
-        for px in pixels.chunks_exact_mut(4) {
+        for px in pixels.as_chunks_mut::<4>().0 {
             for channel in &mut px[..3] {
                 *channel = (f32::from(*channel) * factor).round().clamp(0.0, 255.0) as u8;
             }

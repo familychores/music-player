@@ -9,8 +9,9 @@ use eframe::CreationContext;
 use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
 use mp_audio::{Effects, Player, Queue, TrackInfo};
 use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
-use mp_theme::{BuiltinTheme, Theme};
+use mp_theme::{Background, BuiltinTheme, Theme};
 
+use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
 use crate::theme_ext::{self, c32, c32a};
 use crate::ui;
@@ -23,10 +24,17 @@ pub(crate) enum Tab {
     Queue,
     Lyrics,
     Effects,
+    Themes,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 4] = [Tab::Player, Tab::Queue, Tab::Lyrics, Tab::Effects];
+    pub(crate) const ALL: [Tab; 5] = [
+        Tab::Player,
+        Tab::Queue,
+        Tab::Lyrics,
+        Tab::Effects,
+        Tab::Themes,
+    ];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
@@ -34,6 +42,7 @@ impl Tab {
             Self::Queue => "Очередь",
             Self::Lyrics => "Текст",
             Self::Effects => "Эффекты",
+            Self::Themes => "Темы",
         }
     }
 }
@@ -115,6 +124,10 @@ pub struct MusicPlayerApp {
     pub(crate) track_info: Option<TrackInfo>,
     pub(crate) tab: Tab,
     pub(crate) theme: Theme,
+    pub(crate) theme_id: String,
+    pub(crate) background: Background,
+    pub(crate) bg_renderer: BackgroundRenderer,
+    pub(crate) theme_toml: String,
     applied_theme: Option<Theme>,
     pub(crate) browser: FileBrowser,
     pub(crate) show_browser: bool,
@@ -134,6 +147,8 @@ impl MusicPlayerApp {
         let player = Player::new(None);
         let devices = mp_audio::output_devices();
         let theme = BuiltinTheme::Night.theme();
+        let theme_id = BuiltinTheme::Night.id().to_string();
+        let theme_toml = theme.to_toml().unwrap_or_default();
         let fx_draft = player.effects().clone();
         let mut app = Self {
             player,
@@ -143,6 +158,10 @@ impl MusicPlayerApp {
             track_info: None,
             tab: Tab::Player,
             theme,
+            theme_id,
+            background: Background::default(),
+            bg_renderer: BackgroundRenderer::default(),
+            theme_toml,
             applied_theme: None,
             browser: FileBrowser::default(),
             show_browser: false,
@@ -661,11 +680,13 @@ impl eframe::App for MusicPlayerApp {
             self.applied_theme = Some(self.theme.clone());
         }
         let theme = self.theme.clone();
+        let screen = ctx.screen_rect();
+        self.bg_renderer.paint(ctx, screen, &theme, &self.background);
 
         egui::TopBottomPanel::top("top-bar")
             .frame(
                 Frame::new()
-                    .fill(c32a(theme.window_bg_alt, 0.94))
+                    .fill(c32a(theme.window_bg_alt, 0.88))
                     .inner_margin(Margin::symmetric(14, 8)),
             )
             .show(ctx, |ui| self.top_bar(ui));
@@ -673,7 +694,7 @@ impl eframe::App for MusicPlayerApp {
         egui::TopBottomPanel::bottom("transport")
             .frame(
                 Frame::new()
-                    .fill(c32a(theme.panel_bg, 0.95))
+                    .fill(c32a(theme.panel_bg, 0.92))
                     .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.7)))
                     .inner_margin(Margin::symmetric(14, 8)),
             )
@@ -682,7 +703,7 @@ impl eframe::App for MusicPlayerApp {
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(c32a(theme.window_bg, 0.96))
+                    .fill(egui::Color32::TRANSPARENT)
                     .inner_margin(Margin::same(16)),
             )
             .show(ctx, |ui| match self.tab {
@@ -690,6 +711,7 @@ impl eframe::App for MusicPlayerApp {
                 Tab::Queue => ui::queue::show(self, ui),
                 Tab::Lyrics => ui::lyrics::show(self, ui),
                 Tab::Effects => ui::effects::show(self, ui),
+                Tab::Themes => ui::themes::show(self, ui),
             });
 
         self.browser_window(ctx);
