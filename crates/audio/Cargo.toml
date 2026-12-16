@@ -5,3 +5,5 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+kira.workspace = true
+cpal.workspace = true
