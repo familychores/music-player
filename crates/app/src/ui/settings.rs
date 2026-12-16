@@ -43,6 +43,9 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     if primary_button(ui, "Сохранить сейчас", &theme).clicked() {
                         app.save_settings_now();
                     }
+                    if ghost_button(ui, "Сбросить настройки", &theme).clicked() {
+                        app.reset_settings();
+                    }
                     if ghost_button(ui, "Темы и фон", &theme).clicked() {
                         app.tab = Tab::Themes;
                     }

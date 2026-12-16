@@ -6,6 +6,7 @@
 mod app;
 mod background;
 mod browser;
+mod settings;
 mod theme_ext;
 mod ui;
 mod workers;

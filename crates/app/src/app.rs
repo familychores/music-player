@@ -17,6 +17,7 @@ use mp_theme::{Background, BuiltinTheme, Theme};
 
 use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
+use crate::settings::{self, Settings};
 use crate::theme_ext::{self, c32, c32a};
 use crate::ui;
 use crate::workers::{self, BpmMsg, DownloadMsg, LyricsMsg, SearchMsg};
@@ -31,10 +32,11 @@ pub(crate) enum Tab {
     Themes,
     Cat,
     Search,
+    Settings,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 7] = [
+    pub(crate) const ALL: [Tab; 8] = [
         Tab::Player,
         Tab::Queue,
         Tab::Lyrics,
@@ -42,6 +44,7 @@ impl Tab {
         Tab::Themes,
         Tab::Cat,
         Tab::Search,
+        Tab::Settings,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -53,6 +56,7 @@ impl Tab {
             Self::Themes => "Темы",
             Self::Cat => "Кот",
             Self::Search => "Поиск",
+            Self::Settings => "Настройки",
         }
     }
 }
@@ -176,6 +180,10 @@ pub struct MusicPlayerApp {
     search_rx: Receiver<SearchMsg>,
     download_tx: Sender<DownloadMsg>,
     download_rx: Receiver<DownloadMsg>,
+    settings_device: Option<String>,
+    settings_state: Option<Settings>,
+    settings_dirty: bool,
+    settings_changed_at: Instant,
 }
 
 impl MusicPlayerApp {
@@ -186,13 +194,34 @@ impl MusicPlayerApp {
         let (overlay_tx, overlay_rx) = mpsc::channel();
         let (search_tx, search_rx) = mpsc::channel();
         let (download_tx, download_rx) = mpsc::channel();
-        let player = Player::new(None);
+        let (loaded, settings_error) = Settings::load();
+        let mut player = Player::new(loaded.device.as_deref());
+        player.set_volume(loaded.volume);
+        player.set_muted(loaded.muted);
+        let _ = player.set_effects(loaded.effects.clone());
         let devices = mp_audio::output_devices();
-        let theme = BuiltinTheme::Night.theme();
-        let theme_id = BuiltinTheme::Night.id().to_string();
-        let theme_toml = theme.to_toml().unwrap_or_default();
+        let theme = settings::theme_from_id(&loaded.theme_id, loaded.custom_theme.as_deref());
+        let theme_id = if loaded.theme_id == "custom" && loaded.custom_theme.is_some() {
+            "custom".to_string()
+        } else if BuiltinTheme::ALL.iter().any(|b| b.id() == loaded.theme_id) {
+            loaded.theme_id.clone()
+        } else {
+            BuiltinTheme::Night.id().to_string()
+        };
+        let theme_toml = if loaded.theme_toml.is_empty() {
+            theme.to_toml().unwrap_or_default()
+        } else {
+            loaded.theme_toml.clone()
+        };
+        let background = loaded.background.clone();
         let fx_draft = player.effects().clone();
-        let overlay_config = OverlayConfig::default();
+        let overlay_config = OverlayConfig {
+            visible: loaded.overlay_visible,
+            click_through: loaded.overlay_click_through,
+            position: loaded.overlay_position,
+            opacity: loaded.overlay_opacity,
+            show_lyrics: loaded.overlay_show_lyrics,
+        };
         let overlay_shared = OverlayShared::new(
             theme.clone(),
             overlay_config.clone(),
@@ -207,7 +236,13 @@ impl MusicPlayerApp {
             loading: false,
             downloading: None,
             error: None,
-            credentials: Credentials::default(),
+            credentials: Credentials {
+                spotify_client_id: loaded.spotify_client_id.clone(),
+                spotify_client_secret: loaded.spotify_client_secret.clone(),
+                spotify_access_token: loaded.spotify_access_token.clone(),
+                yandex_token: loaded.yandex_token.clone(),
+                yandex_client_id: loaded.yandex_client_id.clone(),
+            },
             ytdlp,
             generation: 0,
         };
@@ -220,7 +255,7 @@ impl MusicPlayerApp {
             tab: Tab::Player,
             theme,
             theme_id,
-            background: Background::default(),
+            background,
             bg_renderer: BackgroundRenderer::default(),
             theme_toml,
             applied_theme: None,
@@ -247,11 +282,149 @@ impl MusicPlayerApp {
             search_rx,
             download_tx,
             download_rx,
+            settings_device: loaded.device.clone(),
+            settings_state: None,
+            settings_dirty: false,
+            settings_changed_at: Instant::now(),
         };
+        for path in &loaded.queue {
+            if path.is_file() {
+                app.queue.push(path.clone());
+            }
+        }
+        if let Some(last) = &loaded.last_track {
+            if let Some(index) = app.queue.tracks().iter().position(|p| p == last) {
+                app.queue.select(index);
+            }
+        }
+        let mut initial = app.collect_settings();
+        initial.sanitize();
+        app.settings_state = Some(initial);
+        if let Some(error) = settings_error {
+            app.notify_error(error);
+        }
         if let Some(error) = app.player.error().map(str::to_string) {
             app.notify_error(format!("Аудиовыход: {error}"));
         }
         app
+    }
+
+    /// Builds a persistable snapshot of the current app state.
+    fn collect_settings(&self) -> Settings {
+        let credentials = &self.search.credentials;
+        Settings {
+            theme_id: self.theme_id.clone(),
+            custom_theme: if self.theme_id == "custom" {
+                Some(self.theme_toml.clone())
+            } else {
+                None
+            },
+            theme_toml: self.theme_toml.clone(),
+            background: self.background.clone(),
+            volume: self.player.volume(),
+            muted: self.player.is_muted(),
+            device: self.settings_device.clone(),
+            effects: self.player.effects().clone(),
+            queue: self.queue.tracks().to_vec(),
+            last_track: self.queue.current().cloned(),
+            overlay_visible: self.overlay_config.visible,
+            overlay_click_through: self.overlay_config.click_through,
+            overlay_position: self.overlay_config.position,
+            overlay_opacity: self.overlay_config.opacity,
+            overlay_show_lyrics: self.overlay_config.show_lyrics,
+            spotify_client_id: credentials.spotify_client_id.clone(),
+            spotify_client_secret: credentials.spotify_client_secret.clone(),
+            spotify_access_token: credentials.spotify_access_token.clone(),
+            yandex_token: credentials.yandex_token.clone(),
+            yandex_client_id: credentials.yandex_client_id.clone(),
+        }
+    }
+
+    /// Saves the settings immediately (button in the settings tab).
+    pub(crate) fn save_settings_now(&mut self) {
+        let mut snapshot = self.collect_settings();
+        snapshot.sanitize();
+        self.settings_state = Some(snapshot.clone());
+        self.settings_dirty = false;
+        match snapshot.save() {
+            Ok(()) => {
+                let path = settings::config_path()
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|| "config.toml".to_string());
+                self.notify(format!("Настройки сохранены: {path}"));
+            }
+            Err(error) => self.notify_error(format!("Не удалось сохранить настройки: {error}")),
+        }
+    }
+
+    /// Resets preferences to defaults (keeps the queue and current playback).
+    pub(crate) fn reset_settings(&mut self) {
+        let defaults = Settings::default();
+        self.theme_id = defaults.theme_id.clone();
+        self.theme = BuiltinTheme::Night.theme();
+        self.theme_toml = self.theme.to_toml().unwrap_or_default();
+        self.background = defaults.background.clone();
+        self.player.set_volume(defaults.volume);
+        self.player.set_muted(defaults.muted);
+        self.fx_draft = defaults.effects.clone();
+        let _ = self.player.set_effects(defaults.effects.clone());
+        self.change_device(defaults.device.clone());
+        self.overlay_config = OverlayConfig::default();
+        self.search.credentials = Credentials::default();
+        self.notify("Настройки сброшены к значениям по умолчанию");
+    }
+
+    /// Switches the audio output device (keeps the current track and position).
+    pub(crate) fn change_device(&mut self, device: Option<String>) {
+        if self.settings_device == device {
+            return;
+        }
+        let current = self.player.current_path().map(Path::to_path_buf);
+        let was_playing = self.player.is_playing();
+        let position = self.player.position();
+        self.settings_device = device.clone();
+        self.player.reopen(device.as_deref());
+        if let Some(error) = self.player.error().map(str::to_string) {
+            self.notify_error(format!("Аудиовыход: {error}"));
+            return;
+        }
+        if let Some(path) = current {
+            match self.player.play_file(&path) {
+                Ok(info) => {
+                    self.track_info = Some(info);
+                    self.player.seek_to(position);
+                    if !was_playing {
+                        self.player.pause();
+                    }
+                }
+                Err(error) => self.notify_error(error.to_string()),
+            }
+        }
+        self.notify(match device {
+            Some(name) => format!("Аудиовыход: {name}"),
+            None => "Аудиовыход: системный по умолчанию".to_string(),
+        });
+    }
+
+    /// Debounced autosave: writes `config.toml` 1.2 s after the last change.
+    fn autosave_settings(&mut self) {
+        let mut current = self.collect_settings();
+        current.sanitize();
+        if self.settings_state.as_ref() != Some(&current) {
+            self.settings_state = Some(current);
+            self.settings_dirty = true;
+            self.settings_changed_at = Instant::now();
+        }
+        if self.settings_dirty
+            && self.settings_changed_at.elapsed() >= Duration::from_millis(1200)
+        {
+            self.settings_dirty = false;
+            let mut snapshot = self.collect_settings();
+            snapshot.sanitize();
+            if let Err(error) = snapshot.save() {
+                self.notify_error(format!("Не удалось сохранить настройки: {error}"));
+            }
+        }
     }
 
     pub(crate) fn notify(&mut self, text: impl Into<String>) {
@@ -956,11 +1129,13 @@ impl eframe::App for MusicPlayerApp {
                 Tab::Themes => ui::themes::show(self, ui),
                 Tab::Cat => ui::cat::show(self, ui),
                 Tab::Search => ui::search::show(self, ui),
+                Tab::Settings => ui::settings::show(self, ui),
             });
 
         self.browser_window(ctx);
         self.notice_ui(ctx);
         self.sync_overlay(ctx);
+        self.autosave_settings();
 
         let wait = if self.player.is_playing() {
             Duration::from_millis(50)
@@ -968,6 +1143,12 @@ impl eframe::App for MusicPlayerApp {
             Duration::from_millis(250)
         };
         ctx.request_repaint_after(wait);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let mut snapshot = self.collect_settings();
+        snapshot.sanitize();
+        let _ = snapshot.save();
     }
 }
 

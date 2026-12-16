@@ -171,18 +171,24 @@ mod tests {
 
     #[test]
     fn settings_toml_roundtrip() {
-        let mut s = Settings::default();
-        s.volume = 0.42;
-        s.effects.bass_boost = true;
-        s.effects.speed = mp_audio::SpeedMode::Nightcore;
-        s.theme_id = "cherry".into();
-        s.background = Background::Gradient {
-            from: mp_theme::Rgba::rgb(1, 2, 3),
-            to: mp_theme::Rgba::rgb(4, 5, 6),
-            angle_deg: 45.0,
+        let base_effects = Effects {
+            bass_boost: true,
+            speed: mp_audio::SpeedMode::Nightcore,
+            ..Effects::default()
         };
-        s.queue = vec![PathBuf::from("/music/a.mp3")];
-        s.overlay_position = Some([10.0, 20.0]);
+        let s = Settings {
+            volume: 0.42,
+            effects: base_effects,
+            theme_id: "cherry".into(),
+            background: Background::Gradient {
+                from: mp_theme::Rgba::rgb(1, 2, 3),
+                to: mp_theme::Rgba::rgb(4, 5, 6),
+                angle_deg: 45.0,
+            },
+            queue: vec![PathBuf::from("/music/a.mp3")],
+            overlay_position: Some([10.0, 20.0]),
+            ..Settings::default()
+        };
         let text = toml::to_string_pretty(&s).unwrap();
         let back: Settings = toml::from_str(&text).unwrap();
         assert_eq!(s, back);
@@ -190,11 +196,17 @@ mod tests {
 
     #[test]
     fn sanitize_clamps_values() {
-        let mut s = Settings::default();
-        s.volume = 9.0;
-        s.overlay_opacity = 0.01;
-        s.effects.gain = f32::NAN;
-        s.spotify_client_id = "  id  ".into();
+        let effects = Effects {
+            gain: f32::NAN,
+            ..Effects::default()
+        };
+        let mut s = Settings {
+            volume: 9.0,
+            overlay_opacity: 0.01,
+            effects,
+            spotify_client_id: "  id  ".into(),
+            ..Settings::default()
+        };
         s.sanitize();
         assert_eq!(s.volume, 1.0);
         assert_eq!(s.overlay_opacity, 0.3);

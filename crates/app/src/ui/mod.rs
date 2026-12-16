@@ -6,6 +6,7 @@ pub mod lyrics;
 pub mod player;
 pub mod queue;
 pub mod search;
+pub mod settings;
 pub mod themes;
 
 use egui::{
