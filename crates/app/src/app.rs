@@ -11,6 +11,7 @@ use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
 use mp_audio::{Effects, Player, Queue, TrackInfo};
 use mp_cat::CatAnimator;
 use mp_overlay::{LyricView, OverlayAction, OverlayConfig, OverlayModel, OverlayShared};
+use mp_search::{Credentials, SearchResult, Source, YtDlp};
 use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
 use mp_theme::{Background, BuiltinTheme, Theme};
 
@@ -18,7 +19,7 @@ use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
 use crate::theme_ext::{self, c32, c32a};
 use crate::ui;
-use crate::workers::{self, BpmMsg, LyricsMsg};
+use crate::workers::{self, BpmMsg, DownloadMsg, LyricsMsg, SearchMsg};
 
 /// Tabs of the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,16 +30,18 @@ pub(crate) enum Tab {
     Effects,
     Themes,
     Cat,
+    Search,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 6] = [
+    pub(crate) const ALL: [Tab; 7] = [
         Tab::Player,
         Tab::Queue,
         Tab::Lyrics,
         Tab::Effects,
         Tab::Themes,
         Tab::Cat,
+        Tab::Search,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -49,8 +52,23 @@ impl Tab {
             Self::Effects => "Эффекты",
             Self::Themes => "Темы",
             Self::Cat => "Кот",
+            Self::Search => "Поиск",
         }
     }
+}
+
+/// State of the "Поиск" tab (online search and download).
+pub(crate) struct SearchState {
+    pub(crate) ytdlp_available: bool,
+    pub(crate) source: Source,
+    pub(crate) query: String,
+    pub(crate) results: Vec<SearchResult>,
+    pub(crate) loading: bool,
+    pub(crate) downloading: Option<String>,
+    pub(crate) error: Option<String>,
+    pub(crate) credentials: Credentials,
+    ytdlp: Option<YtDlp>,
+    generation: u64,
 }
 
 /// Track metadata shown in the UI (from file name, search result or LRC tags).
@@ -153,6 +171,11 @@ pub struct MusicPlayerApp {
     overlay_shared: Arc<OverlayShared>,
     overlay_tx: Sender<OverlayAction>,
     overlay_rx: Receiver<OverlayAction>,
+    pub(crate) search: SearchState,
+    search_tx: Sender<SearchMsg>,
+    search_rx: Receiver<SearchMsg>,
+    download_tx: Sender<DownloadMsg>,
+    download_rx: Receiver<DownloadMsg>,
 }
 
 impl MusicPlayerApp {
@@ -161,6 +184,8 @@ impl MusicPlayerApp {
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
         let (bpm_tx, bpm_rx) = mpsc::channel();
         let (overlay_tx, overlay_rx) = mpsc::channel();
+        let (search_tx, search_rx) = mpsc::channel();
+        let (download_tx, download_rx) = mpsc::channel();
         let player = Player::new(None);
         let devices = mp_audio::output_devices();
         let theme = BuiltinTheme::Night.theme();
@@ -173,6 +198,19 @@ impl MusicPlayerApp {
             overlay_config.clone(),
             OverlayModel::default(),
         );
+        let ytdlp = YtDlp::discover();
+        let search = SearchState {
+            ytdlp_available: ytdlp.is_some(),
+            source: Source::YouTubeMusic,
+            query: String::new(),
+            results: Vec::new(),
+            loading: false,
+            downloading: None,
+            error: None,
+            credentials: Credentials::default(),
+            ytdlp,
+            generation: 0,
+        };
         let mut app = Self {
             player,
             queue: Queue::new(),
@@ -204,6 +242,11 @@ impl MusicPlayerApp {
             overlay_shared,
             overlay_tx,
             overlay_rx,
+            search,
+            search_tx,
+            search_rx,
+            download_tx,
+            download_rx,
         };
         if let Some(error) = app.player.error().map(str::to_string) {
             app.notify_error(format!("Аудиовыход: {error}"));
@@ -421,7 +464,93 @@ impl MusicPlayerApp {
         mp_overlay::show(ctx, &self.overlay_shared, &self.overlay_tx);
     }
 
+    /// Starts an online search in a worker thread.
+    pub(crate) fn start_search(&mut self) {
+        if self.search.loading {
+            return;
+        }
+        let query = self.search.query.trim().to_string();
+        if query.is_empty() {
+            self.search.error = Some("Введите поисковый запрос".to_string());
+            return;
+        }
+        if self.search.ytdlp.is_none() {
+            self.search.ytdlp = YtDlp::discover();
+            self.search.ytdlp_available = self.search.ytdlp.is_some();
+        }
+        self.search.generation = self.search.generation.wrapping_add(1);
+        self.search.loading = true;
+        self.search.error = None;
+        self.search.results.clear();
+        workers::spawn_search(
+            self.search_tx.clone(),
+            self.search.generation,
+            self.search.ytdlp.clone(),
+            self.search.source,
+            query,
+            self.search.credentials.clone(),
+        );
+    }
+
+    /// Downloads a search result with yt-dlp into the XDG cache and plays it.
+    pub(crate) fn start_download(&mut self, result: &SearchResult) {
+        if self.search.downloading.is_some() {
+            return;
+        }
+        let Some(ytdlp) = self.search.ytdlp.clone() else {
+            let message = "yt-dlp не найден в PATH — скачивание недоступно".to_string();
+            self.search.error = Some(message.clone());
+            self.notify_error(message);
+            return;
+        };
+        self.search.error = None;
+        self.search.downloading = Some(result.url.clone());
+        let out_dir = download_cache_dir();
+        workers::spawn_download(
+            self.download_tx.clone(),
+            ytdlp,
+            result.url.clone(),
+            out_dir,
+        );
+    }
+
     fn poll_workers(&mut self) {
+        while let Ok(msg) = self.search_rx.try_recv() {
+            if msg.generation != self.search.generation {
+                continue;
+            }
+            self.search.loading = false;
+            match msg.result {
+                Ok(results) => {
+                    self.search.error = None;
+                    self.search.results = results;
+                }
+                Err(error) => {
+                    self.search.results.clear();
+                    self.search.error = Some(error);
+                }
+            }
+        }
+        while let Ok(msg) = self.download_rx.try_recv() {
+            if self.search.downloading.as_deref() != Some(msg.url.as_str()) {
+                continue;
+            }
+            self.search.downloading = None;
+            match msg.result {
+                Ok(path) => {
+                    self.metas
+                        .entry(path.clone())
+                        .or_insert_with(|| TrackMeta::from_path(&path));
+                    self.notify(format!("Скачано: {}", path.display()));
+                    self.play_path(&path);
+                    self.tab = Tab::Player;
+                }
+                Err(error) => {
+                    self.search.error = Some(error.clone());
+                    self.notify_error(error);
+                }
+            }
+        }
         while let Ok(msg) = self.bpm_rx.try_recv() {
             if self.player.current_path() == Some(msg.path.as_path()) {
                 self.bpm = msg.bpm;
@@ -826,6 +955,7 @@ impl eframe::App for MusicPlayerApp {
                 Tab::Effects => ui::effects::show(self, ui),
                 Tab::Themes => ui::themes::show(self, ui),
                 Tab::Cat => ui::cat::show(self, ui),
+                Tab::Search => ui::search::show(self, ui),
             });
 
         self.browser_window(ctx);
@@ -839,6 +969,13 @@ impl eframe::App for MusicPlayerApp {
         };
         ctx.request_repaint_after(wait);
     }
+}
+
+/// Directory where yt-dlp downloads are cached (`$XDG_CACHE_HOME/music-player/downloads`).
+fn download_cache_dir() -> PathBuf {
+    directories::ProjectDirs::from("io", "MusicPlayer", "music-player")
+        .map(|dirs| dirs.cache_dir().join("downloads"))
+        .unwrap_or_else(|| std::env::temp_dir().join("music-player-downloads"))
 }
 
 #[cfg(test)]

@@ -20,4 +20,6 @@ mp-audio = { path = "../audio" }
 mp-lyrics = { path = "../lyrics" }
 mp-cat = { path = "../cat" }
 mp-overlay = { path = "../overlay" }
+mp-search = { path = "../search" }
 image.workspace = true
+directories.workspace = true
