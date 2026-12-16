@@ -1,0 +1,215 @@
+//! Settings persisted in the XDG config directory (`config.toml`).
+
+use std::path::PathBuf;
+
+use directories::ProjectDirs;
+use mp_audio::Effects;
+use mp_theme::{Background, BuiltinTheme, Theme};
+use serde::{Deserialize, Serialize};
+
+/// All persistent user settings.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    /// Built-in theme id (`console`, `night`, …) or `custom`.
+    pub theme_id: String,
+    /// Custom theme TOML when `theme_id == "custom"`.
+    pub custom_theme: Option<String>,
+    /// Contents of the TOML editor (restored between sessions).
+    pub theme_toml: String,
+    /// Window background.
+    pub background: Background,
+    /// Player volume, `0.0..=1.0`.
+    pub volume: f32,
+    pub muted: bool,
+    /// Output device name (`None` = system default).
+    pub device: Option<String>,
+    /// Audio effects (gain, bass boost, speed, reverb, echo, 8D).
+    pub effects: Effects,
+    /// Playlist queue (paths that still exist are restored).
+    pub queue: Vec<PathBuf>,
+    /// Last selected track in the queue.
+    pub last_track: Option<PathBuf>,
+    pub overlay_visible: bool,
+    pub overlay_click_through: bool,
+    pub overlay_position: Option<[f32; 2]>,
+    pub overlay_opacity: f32,
+    pub overlay_show_lyrics: bool,
+    pub spotify_client_id: String,
+    pub spotify_client_secret: String,
+    pub spotify_access_token: String,
+    pub yandex_token: String,
+    pub yandex_client_id: String,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme_id: BuiltinTheme::Night.id().to_string(),
+            custom_theme: None,
+            theme_toml: String::new(),
+            background: Background::default(),
+            volume: 0.8,
+            muted: false,
+            device: None,
+            effects: Effects::default(),
+            queue: Vec::new(),
+            last_track: None,
+            overlay_visible: false,
+            overlay_click_through: false,
+            overlay_position: None,
+            overlay_opacity: 0.92,
+            overlay_show_lyrics: true,
+            spotify_client_id: String::new(),
+            spotify_client_secret: String::new(),
+            spotify_access_token: String::new(),
+            yandex_token: String::new(),
+            yandex_client_id: String::new(),
+        }
+    }
+}
+
+/// Path of the config file (`$XDG_CONFIG_HOME/music-player/config.toml`).
+pub fn config_path() -> Option<PathBuf> {
+    ProjectDirs::from("io", "MusicPlayer", "music-player").map(|d| d.config_dir().join("config.toml"))
+}
+
+impl Settings {
+    /// Loads the settings. Missing file → defaults; broken file → defaults +
+    /// an error message (never panics).
+    pub fn load() -> (Self, Option<String>) {
+        let Some(path) = config_path() else {
+            return (
+                Self::default(),
+                Some("Не удалось определить каталог настроек (XDG)".to_string()),
+            );
+        };
+        match std::fs::read_to_string(&path) {
+            Ok(text) => match toml::from_str::<Settings>(&text) {
+                Ok(mut settings) => {
+                    settings.sanitize();
+                    (settings, None)
+                }
+                Err(error) => (
+                    Self::default(),
+                    Some(format!("Настройки повреждены ({}): {error}", path.display())),
+                ),
+            },
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
+            Err(error) => (
+                Self::default(),
+                Some(format!("Не удалось прочитать {}: {error}", path.display())),
+            ),
+        }
+    }
+
+    /// Saves the settings atomically (write temp file, then rename).
+    pub fn save(&self) -> Result<(), String> {
+        let path = config_path().ok_or_else(|| "Не удалось определить каталог настроек (XDG)".to_string())?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
+        }
+        let text = toml::to_string_pretty(self).map_err(|e| format!("сериализация настроек: {e}"))?;
+        let tmp = path.with_extension("toml.tmp");
+        std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
+        std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+        Ok(())
+    }
+
+    /// Clamps numeric values into valid ranges.
+    pub fn sanitize(&mut self) {
+        if !self.volume.is_finite() {
+            self.volume = 0.8;
+        }
+        self.volume = self.volume.clamp(0.0, 1.0);
+        if !self.overlay_opacity.is_finite() {
+            self.overlay_opacity = 0.92;
+        }
+        self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        self.effects = self.effects.clone().sanitized();
+        if let Background::Image { dim, blur, .. } = &mut self.background {
+            *dim = if dim.is_finite() { dim.clamp(0.0, 1.0) } else { 0.0 };
+            *blur = if blur.is_finite() { blur.clamp(0.0, 1.0) } else { 0.0 };
+        }
+        if let Background::Gradient { angle_deg, .. } = &mut self.background {
+            *angle_deg = if angle_deg.is_finite() { angle_deg.rem_euclid(360.0) } else { 90.0 };
+        }
+        if let Background::Blur { radius, .. } = &mut self.background {
+            *radius = if radius.is_finite() { radius.clamp(40.0, 400.0) } else { 150.0 };
+        }
+        for key in [
+            &mut self.spotify_client_id,
+            &mut self.spotify_client_secret,
+            &mut self.spotify_access_token,
+            &mut self.yandex_token,
+            &mut self.yandex_client_id,
+        ] {
+            *key = key.trim().to_string();
+        }
+    }
+}
+
+/// Resolves a theme id (+ optional custom TOML) into a theme; falls back to Night.
+pub fn theme_from_id(id: &str, custom_toml: Option<&str>) -> Theme {
+    if id == "custom" {
+        if let Some(text) = custom_toml {
+            if let Ok(theme) = Theme::from_toml(text) {
+                return theme.sanitized();
+            }
+        }
+    }
+    BuiltinTheme::ALL
+        .iter()
+        .find(|b| b.id() == id)
+        .map(|b| b.theme())
+        .unwrap_or_else(|| BuiltinTheme::Night.theme())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_toml_roundtrip() {
+        let mut s = Settings::default();
+        s.volume = 0.42;
+        s.effects.bass_boost = true;
+        s.effects.speed = mp_audio::SpeedMode::Nightcore;
+        s.theme_id = "cherry".into();
+        s.background = Background::Gradient {
+            from: mp_theme::Rgba::rgb(1, 2, 3),
+            to: mp_theme::Rgba::rgb(4, 5, 6),
+            angle_deg: 45.0,
+        };
+        s.queue = vec![PathBuf::from("/music/a.mp3")];
+        s.overlay_position = Some([10.0, 20.0]);
+        let text = toml::to_string_pretty(&s).unwrap();
+        let back: Settings = toml::from_str(&text).unwrap();
+        assert_eq!(s, back);
+    }
+
+    #[test]
+    fn sanitize_clamps_values() {
+        let mut s = Settings::default();
+        s.volume = 9.0;
+        s.overlay_opacity = 0.01;
+        s.effects.gain = f32::NAN;
+        s.spotify_client_id = "  id  ".into();
+        s.sanitize();
+        assert_eq!(s.volume, 1.0);
+        assert_eq!(s.overlay_opacity, 0.3);
+        assert_eq!(s.effects.gain, 1.0);
+        assert_eq!(s.spotify_client_id, "id");
+    }
+
+    #[test]
+    fn unknown_ids_fall_back_to_night() {
+        let t = theme_from_id("does-not-exist", None);
+        assert_eq!(t.name, BuiltinTheme::Night.theme().name);
+        let t = theme_from_id("custom", Some("not toml ["));
+        assert_eq!(t.name, BuiltinTheme::Night.theme().name);
+        let custom = BuiltinTheme::Space.theme().to_toml().unwrap();
+        let t = theme_from_id("custom", Some(&custom));
+        assert_eq!(t.name, BuiltinTheme::Space.theme().name);
+    }
+}

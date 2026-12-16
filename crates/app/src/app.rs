@@ -1,0 +1,722 @@
+//! Application state, layout and orchestration of the egui app.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use eframe::CreationContext;
+use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
+use mp_audio::{Effects, Player, Queue, TrackInfo};
+use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
+use mp_theme::{BuiltinTheme, Theme};
+
+use crate::browser::{BrowserAction, FileBrowser};
+use crate::theme_ext::{self, c32, c32a};
+use crate::ui;
+use crate::workers::{self, LyricsMsg};
+
+/// Tabs of the main window.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Tab {
+    Player,
+    Queue,
+    Lyrics,
+    Effects,
+}
+
+impl Tab {
+    pub(crate) const ALL: [Tab; 4] = [Tab::Player, Tab::Queue, Tab::Lyrics, Tab::Effects];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Player => "Плеер",
+            Self::Queue => "Очередь",
+            Self::Lyrics => "Текст",
+            Self::Effects => "Эффекты",
+        }
+    }
+}
+
+/// Track metadata shown in the UI (from file name, search result or LRC tags).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrackMeta {
+    pub title: String,
+    pub artist: String,
+    pub album: Option<String>,
+}
+
+impl TrackMeta {
+    /// Derives metadata from the file name (`Artist - Title.ext`).
+    pub fn from_path(path: &Path) -> Self {
+        let stem = path
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let cleaned = stem.replace('_', " ");
+        let cleaned = cleaned.trim();
+        if let Some((artist, title)) = cleaned.split_once(" - ") {
+            let artist = artist.trim();
+            let title = title.trim();
+            if !artist.is_empty() && !title.is_empty() {
+                return Self {
+                    title: title.to_string(),
+                    artist: artist.to_string(),
+                    album: None,
+                };
+            }
+        }
+        Self {
+            title: cleaned.to_string(),
+            artist: String::new(),
+            album: None,
+        }
+    }
+}
+
+/// Lyrics currently shown in the lyrics tab.
+pub(crate) enum LyricsKind {
+    Synced(Lyrics),
+    Plain(Vec<String>),
+}
+
+#[derive(Default)]
+pub(crate) struct LyricsState {
+    pub(crate) path: Option<PathBuf>,
+    pub(crate) kind: Option<LyricsKind>,
+    pub(crate) loading: bool,
+    pub(crate) status: Option<String>,
+    pub(crate) source: Option<String>,
+}
+
+impl LyricsState {
+    fn reset(&mut self, path: Option<PathBuf>) {
+        self.path = path;
+        self.kind = None;
+        self.loading = false;
+        self.status = None;
+        self.source = None;
+    }
+}
+
+/// Toast message shown at the bottom right.
+pub(crate) struct Notice {
+    pub(crate) text: String,
+    pub(crate) error: bool,
+    pub(crate) at: Instant,
+}
+
+/// The whole application state.
+pub struct MusicPlayerApp {
+    pub(crate) player: Player,
+    pub(crate) queue: Queue,
+    pub(crate) metas: HashMap<PathBuf, TrackMeta>,
+    pub(crate) meta: TrackMeta,
+    pub(crate) track_info: Option<TrackInfo>,
+    pub(crate) tab: Tab,
+    pub(crate) theme: Theme,
+    applied_theme: Option<Theme>,
+    pub(crate) browser: FileBrowser,
+    pub(crate) show_browser: bool,
+    pub(crate) notice: Option<Notice>,
+    pub(crate) lyrics: LyricsState,
+    lyrics_tx: Sender<LyricsMsg>,
+    lyrics_rx: Receiver<LyricsMsg>,
+    pub(crate) last_lyric_line: Option<usize>,
+    pub(crate) devices: Vec<String>,
+    pub(crate) fx_draft: Effects,
+}
+
+impl MusicPlayerApp {
+    pub fn new(cc: &CreationContext<'_>) -> Self {
+        cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
+        let (lyrics_tx, lyrics_rx) = mpsc::channel();
+        let player = Player::new(None);
+        let devices = mp_audio::output_devices();
+        let theme = BuiltinTheme::Night.theme();
+        let fx_draft = player.effects().clone();
+        let mut app = Self {
+            player,
+            queue: Queue::new(),
+            metas: HashMap::new(),
+            meta: TrackMeta::default(),
+            track_info: None,
+            tab: Tab::Player,
+            theme,
+            applied_theme: None,
+            browser: FileBrowser::default(),
+            show_browser: false,
+            notice: None,
+            lyrics: LyricsState::default(),
+            lyrics_tx,
+            lyrics_rx,
+            last_lyric_line: None,
+            devices,
+            fx_draft,
+        };
+        if let Some(error) = app.player.error().map(str::to_string) {
+            app.notify_error(format!("Аудиовыход: {error}"));
+        }
+        app
+    }
+
+    pub(crate) fn notify(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: false,
+            at: Instant::now(),
+        });
+    }
+
+    pub(crate) fn notify_error(&mut self, text: impl Into<String>) {
+        self.notice = Some(Notice {
+            text: text.into(),
+            error: true,
+            at: Instant::now(),
+        });
+    }
+
+    /// Opens the file browser near the current track (or in the home folder).
+    pub(crate) fn open_browser(&mut self) {
+        let dir = self
+            .player
+            .current_path()
+            .and_then(|p| p.parent())
+            .map(Path::to_path_buf);
+        self.browser.open_in(dir);
+        self.show_browser = true;
+    }
+
+    /// Starts playback of a local file and puts it into the queue.
+    pub(crate) fn play_path(&mut self, path: &Path) {
+        match self.player.play_file(path) {
+            Ok(info) => {
+                let idx = self.queue.push(path.to_path_buf());
+                self.queue.select(idx);
+                self.meta = self
+                    .metas
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_else(|| TrackMeta::from_path(path));
+                self.track_info = Some(info);
+                self.last_lyric_line = None;
+                self.request_lyrics(path);
+            }
+            Err(error) => {
+                self.notify_error(error.to_string());
+                self.player.stop();
+                self.track_info = None;
+            }
+        }
+    }
+
+    /// Plays the queue item at `index`.
+    pub(crate) fn play_index(&mut self, index: usize) {
+        if let Some(path) = self.queue.select(index).cloned() {
+            self.play_path(&path);
+        }
+    }
+
+    pub(crate) fn toggle_play(&mut self) {
+        if self.player.has_track() {
+            self.player.toggle_pause();
+        } else if !self.queue.is_empty() {
+            let index = self.queue.current_index().unwrap_or(0);
+            self.play_index(index);
+        }
+    }
+
+    fn advance(&mut self, wrap: bool) -> bool {
+        let selected = self.queue.next_track().is_some()
+            || (wrap && self.queue.select(0).is_some());
+        if selected {
+            if let Some(path) = self.queue.current().cloned() {
+                self.play_path(&path);
+                return true;
+            }
+        }
+        false
+    }
+
+    pub(crate) fn next(&mut self) {
+        if !self.advance(true) && !self.queue.is_empty() {
+            self.play_index(0);
+        }
+    }
+
+    pub(crate) fn prev(&mut self) {
+        if self.player.position() > 3.0 {
+            self.player.seek_to(0.0);
+            return;
+        }
+        if self.queue.prev_track().is_none() && !self.queue.is_empty() {
+            let last = self.queue.len() - 1;
+            self.queue.select(last);
+        }
+        if let Some(path) = self.queue.current().cloned() {
+            self.play_path(&path);
+        }
+    }
+
+    pub(crate) fn stop_playback(&mut self) {
+        self.player.stop();
+        self.track_info = None;
+        self.meta = TrackMeta::default();
+        self.lyrics.reset(None);
+        self.last_lyric_line = None;
+    }
+
+    pub(crate) fn add_files(&mut self, files: Vec<PathBuf>) {
+        if files.is_empty() {
+            return;
+        }
+        let before = self.queue.len();
+        for file in files {
+            self.queue.push(file);
+        }
+        let added = self.queue.len() - before;
+        if added == 0 {
+            self.notify("Эти файлы уже есть в очереди");
+        } else {
+            self.notify(format!("Добавлено в очередь: {added}"));
+            if self.tab == Tab::Player {
+                self.tab = Tab::Queue;
+            }
+        }
+    }
+
+    pub(crate) fn remove_queue_item(&mut self, index: usize) {
+        let removed = self.queue.tracks().get(index).cloned();
+        let Some(removed) = removed else { return };
+        self.queue.remove(index);
+        if self.player.current_path() == Some(removed.as_path()) {
+            self.stop_playback();
+        }
+    }
+
+    pub(crate) fn clear_queue(&mut self) {
+        self.queue.clear();
+        self.stop_playback();
+    }
+
+    /// Replaces the current effects and re-renders the loaded track on the fly.
+    pub(crate) fn update_effects(&mut self, fx: Effects) {
+        let fx = fx.sanitized();
+        self.fx_draft = fx.clone();
+        if fx == *self.player.effects() {
+            return;
+        }
+        if let Err(error) = self.player.set_effects(fx) {
+            self.notify_error(error.to_string());
+        }
+    }
+
+    fn poll_workers(&mut self) {
+        while let Ok(msg) = self.lyrics_rx.try_recv() {
+            if self.lyrics.path.as_deref() != Some(msg.path.as_path()) {
+                continue;
+            }
+            self.lyrics.loading = false;
+            match msg.result {
+                Ok(Some(remote)) => self.apply_remote_lyrics(remote),
+                Ok(None) => {
+                    self.lyrics.kind = None;
+                    self.lyrics.source = None;
+                    self.lyrics.status = Some("Текст не найден на LRCLIB".to_string());
+                }
+                Err(error) => {
+                    self.lyrics.kind = None;
+                    self.lyrics.source = None;
+                    self.lyrics.status = Some(format!("Не удалось загрузить текст: {error}"));
+                }
+            }
+        }
+    }
+
+    fn apply_remote_lyrics(&mut self, remote: RemoteLyrics) {
+        if let Some(synced) = &remote.synced {
+            let parsed = parse_lrc(synced);
+            if !parsed.is_empty() {
+                self.lyrics.kind = Some(LyricsKind::Synced(parsed));
+                self.lyrics.source = Some("LRCLIB · синхронный".to_string());
+                self.lyrics.status = None;
+                self.last_lyric_line = None;
+                return;
+            }
+        }
+        if let Some(plain) = &remote.plain {
+            let lines: Vec<String> = plain
+                .lines()
+                .map(|l| l.trim_end().to_string())
+                .filter(|l| !l.is_empty())
+                .collect();
+            if !lines.is_empty() {
+                self.lyrics.kind = Some(LyricsKind::Plain(lines));
+                self.lyrics.source = Some("LRCLIB · текст".to_string());
+                self.lyrics.status = None;
+                return;
+            }
+        }
+        self.lyrics.kind = None;
+        self.lyrics.source = None;
+        self.lyrics.status = Some(if remote.instrumental {
+            "Инструментальная композиция (LRCLIB)".to_string()
+        } else {
+            "Текст не найден на LRCLIB".to_string()
+        });
+    }
+
+    /// Looks for a local `.lrc` next to the track, otherwise asks LRCLIB.
+    fn request_lyrics(&mut self, path: &Path) {
+        self.lyrics.reset(Some(path.to_path_buf()));
+        self.last_lyric_line = None;
+
+        for ext in ["lrc", "LRC"] {
+            let candidate = path.with_extension(ext);
+            if candidate.is_file() {
+                if let Ok(text) = std::fs::read_to_string(&candidate) {
+                    let parsed = parse_lrc(&text);
+                    if !parsed.is_empty() {
+                        self.lyrics.kind = Some(LyricsKind::Synced(parsed));
+                        self.lyrics.source = Some("локальный .lrc".to_string());
+                        self.lyrics.loading = false;
+                        return;
+                    }
+                }
+            }
+        }
+        self.fetch_remote_lyrics(path);
+    }
+
+    /// Refreshes lyrics from LRCLIB (button in the lyrics tab).
+    pub(crate) fn refresh_lyrics(&mut self) {
+        let Some(path) = self.lyrics.path.clone() else { return };
+        self.lyrics.kind = None;
+        self.lyrics.status = None;
+        self.lyrics.source = None;
+        self.last_lyric_line = None;
+        self.fetch_remote_lyrics(&path);
+    }
+
+    fn fetch_remote_lyrics(&mut self, path: &Path) {
+        let meta = self
+            .metas
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| TrackMeta::from_path(path));
+        let title = if self.meta.title.is_empty() {
+            meta.title.clone()
+        } else {
+            self.meta.title.clone()
+        };
+        let artist = if self.meta.artist.is_empty() {
+            meta.artist.clone()
+        } else {
+            self.meta.artist.clone()
+        };
+        let duration = self.track_info.as_ref().map(|i| i.duration_secs);
+        let query = TrackQuery {
+            title: title.clone(),
+            artist,
+            album: self.meta.album.clone(),
+            duration_secs: duration,
+        };
+        self.lyrics.loading = true;
+        self.lyrics.status = Some("Поиск текста на LRCLIB…".to_string());
+        workers::spawn_lyrics_fetch(self.lyrics_tx.clone(), path.to_path_buf(), query);
+    }
+
+    fn poll_playback(&mut self) {
+        if self.player.has_track() && self.player.track_ended() {
+            let wrap = self.queue.len() > 1;
+            if !self.advance(wrap) {
+                // End of a one-track queue.
+                self.stop_playback();
+            }
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &Context) {
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let (space, open, next, prev, left, right) = ctx.input(|i| {
+            (
+                i.key_pressed(egui::Key::Space) && i.modifiers.is_none(),
+                i.modifiers.command && i.key_pressed(egui::Key::O),
+                i.modifiers.command && i.key_pressed(egui::Key::ArrowRight),
+                i.modifiers.command && i.key_pressed(egui::Key::ArrowLeft),
+                !i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::ArrowLeft),
+                !i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::ArrowRight),
+            )
+        });
+        if space {
+            self.toggle_play();
+        }
+        if open {
+            self.open_browser();
+        }
+        if next {
+            self.next();
+        }
+        if prev {
+            self.prev();
+        }
+        if self.player.has_track() {
+            if left {
+                self.player.seek_by(-5.0);
+            }
+            if right {
+                self.player.seek_by(5.0);
+            }
+        }
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+        ui.horizontal(|ui| {
+            ui.add_space(2.0);
+            ui.label(RichText::new("Music Player").strong().size(17.0).color(c32(theme.accent)));
+            ui.add_space(14.0);
+            for tab in Tab::ALL {
+                if ui.selectable_label(self.tab == tab, tab.label()).clicked() {
+                    self.tab = tab;
+                }
+            }
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(format!("Тема: {}", theme.name))
+                        .small()
+                        .color(c32(theme.text_muted)),
+                );
+            });
+        });
+    }
+
+    fn transport_bar(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+        let position = self.player.position();
+        let duration = self.player.duration();
+        let has_track = self.player.has_track();
+        let title = if self.meta.title.is_empty() {
+            "Ничего не играет".to_string()
+        } else {
+            self.meta.title.clone()
+        };
+        let artist = if self.meta.artist.is_empty() {
+            String::new()
+        } else {
+            format!(" — {}", self.meta.artist)
+        };
+
+        // Row 1: title + time + seek bar.
+        ui.horizontal(|ui| {
+            let label = format!("{title}{artist}");
+            let max_w = (ui.available_width() * 0.34).clamp(140.0, 320.0);
+            ui.add_sized(
+                [max_w, 18.0],
+                egui::Label::new(
+                    RichText::new(label)
+                        .strong()
+                        .color(if has_track { c32(theme.text) } else { c32(theme.text_muted) }),
+                )
+                .truncate(),
+            );
+            let time = format!(
+                "{} / {}",
+                ui::format_time(position),
+                ui::format_time(duration)
+            );
+            ui.label(RichText::new(time).small().color(c32(theme.text_muted)));
+            if let Some(target) = ui::seek_bar(ui, position, duration, &theme) {
+                self.player.seek_to(target);
+            }
+        });
+
+        // Row 2: transport + volume + status.
+        ui.horizontal(|ui| {
+            let has_queue = !self.queue.is_empty();
+            if ui::icon_button(ui, ui::Icon::Prev, 32.0, &theme, false, has_queue).clicked() {
+                self.prev();
+            }
+            let playing = self.player.is_playing();
+            let main_icon = if playing { ui::Icon::Pause } else { ui::Icon::Play };
+            if ui::icon_button(ui, main_icon, 40.0, &theme, true, has_track || has_queue).clicked() {
+                self.toggle_play();
+            }
+            if ui::icon_button(ui, ui::Icon::Next, 32.0, &theme, false, has_queue).clicked() {
+                self.next();
+            }
+            if ui::icon_button(ui, ui::Icon::Stop, 32.0, &theme, false, has_track).clicked() {
+                self.stop_playback();
+            }
+
+            ui.add_space(10.0);
+            let muted = self.player.is_muted();
+            let mute_icon = if muted { ui::Icon::Mute } else { ui::Icon::Volume };
+            if ui::icon_button(ui, mute_icon, 30.0, &theme, false, true).clicked() {
+                self.player.toggle_mute();
+            }
+            let mut volume = self.player.volume();
+            ui.spacing_mut().slider_width = 110.0;
+            if ui
+                .add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
+                .on_hover_text("Громкость")
+                .changed()
+            {
+                self.player.set_volume(volume);
+            }
+            ui.label(
+                RichText::new(format!("{:>3}%", (self.player.effective_volume() * 100.0).round() as u32))
+                    .small()
+                    .color(c32(theme.text_muted)),
+            );
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                let fx = self.player.effects();
+                let fx_text = if fx.is_active() {
+                    "Эффекты: вкл"
+                } else {
+                    "Эффекты: выкл"
+                };
+                ui.label(RichText::new(fx_text).small().color(c32(theme.text_muted)));
+                if self.player.error().is_some() {
+                    ui.label(
+                        RichText::new("нет аудиовыхода")
+                            .small()
+                            .color(ui.visuals().error_fg_color),
+                    );
+                }
+            });
+        });
+    }
+
+    fn browser_window(&mut self, ctx: &Context) {
+        if !self.show_browser {
+            return;
+        }
+        let mut open = self.show_browser;
+        let action = self.browser.show(ctx, &mut open);
+        self.show_browser = open;
+        match action {
+            Some(BrowserAction::Play(path)) => {
+                self.show_browser = false;
+                self.play_path(&path);
+            }
+            Some(BrowserAction::Add(files)) => self.add_files(files),
+            None => {}
+        }
+    }
+
+    fn notice_ui(&mut self, ctx: &Context) {
+        let Some(notice) = &self.notice else { return };
+        let age = notice.at.elapsed();
+        if age > Duration::from_secs(7) {
+            self.notice = None;
+            return;
+        }
+        let text = notice.text.clone();
+        let is_error = notice.error;
+        let remaining = Duration::from_secs(7).saturating_sub(age);
+        let theme = self.theme.clone();
+        let (fill, stroke, text_color) = if is_error {
+            (
+                egui::Color32::from_rgb(0x5C, 0x1A, 0x1A),
+                egui::Color32::from_rgb(0xFF, 0x6B, 0x6B),
+                egui::Color32::from_rgb(0xFF, 0xE4, 0xE4),
+            )
+        } else {
+            (
+                c32a(theme.panel_bg, 0.97),
+                c32(theme.accent),
+                c32(theme.text),
+            )
+        };
+        egui::Area::new(Id::new("notice"))
+            .anchor(Align2::RIGHT_BOTTOM, [-16.0, -96.0])
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .show(ctx, |ui| {
+                Frame::new()
+                    .fill(fill)
+                    .stroke(Stroke::new(1.0_f32, stroke))
+                    .corner_radius(8.0)
+                    .inner_margin(Margin::symmetric(12, 8))
+                    .show(ui, |ui| {
+                        ui.label(RichText::new(text).color(text_color));
+                    });
+            });
+        ctx.request_repaint_after(remaining.min(Duration::from_millis(250)));
+    }
+}
+
+impl eframe::App for MusicPlayerApp {
+    fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.poll_workers();
+        self.poll_playback();
+        self.handle_shortcuts(ctx);
+
+        if self.applied_theme.as_ref() != Some(&self.theme) {
+            theme_ext::apply_theme(ctx, &self.theme);
+            self.applied_theme = Some(self.theme.clone());
+        }
+        let theme = self.theme.clone();
+
+        egui::TopBottomPanel::top("top-bar")
+            .frame(
+                Frame::new()
+                    .fill(c32a(theme.window_bg_alt, 0.94))
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show(ctx, |ui| self.top_bar(ui));
+
+        egui::TopBottomPanel::bottom("transport")
+            .frame(
+                Frame::new()
+                    .fill(c32a(theme.panel_bg, 0.95))
+                    .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.7)))
+                    .inner_margin(Margin::symmetric(14, 8)),
+            )
+            .show(ctx, |ui| self.transport_bar(ui));
+
+        egui::CentralPanel::default()
+            .frame(
+                Frame::new()
+                    .fill(c32a(theme.window_bg, 0.96))
+                    .inner_margin(Margin::same(16)),
+            )
+            .show(ctx, |ui| match self.tab {
+                Tab::Player => ui::player::show(self, ui),
+                Tab::Queue => ui::queue::show(self, ui),
+                Tab::Lyrics => ui::lyrics::show(self, ui),
+                Tab::Effects => ui::effects::show(self, ui),
+            });
+
+        self.browser_window(ctx);
+        self.notice_ui(ctx);
+
+        let wait = if self.player.is_playing() {
+            Duration::from_millis(50)
+        } else {
+            Duration::from_millis(250)
+        };
+        ctx.request_repaint_after(wait);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn meta_from_file_name() {
+        let m = TrackMeta::from_path(Path::new("/music/Artist Name - Cool_Song.mp3"));
+        assert_eq!(m.artist, "Artist Name");
+        assert_eq!(m.title, "Cool Song");
+        let m = TrackMeta::from_path(Path::new("/music/just_a_title.flac"));
+        assert_eq!(m.artist, "");
+        assert_eq!(m.title, "just a title");
+        let m = TrackMeta::from_path(Path::new("/music/ - weird.ogg"));
+        assert_eq!(m.title, "- weird");
+    }
+}
