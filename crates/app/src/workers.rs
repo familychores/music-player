@@ -22,3 +22,18 @@ pub fn spawn_lyrics_fetch(tx: Sender<LyricsMsg>, path: PathBuf, query: TrackQuer
         let _ = tx.send(LyricsMsg { path, result });
     });
 }
+
+/// Message sent by the BPM analysis worker.
+pub struct BpmMsg {
+    /// Track the tempo belongs to (stale answers are ignored).
+    pub path: PathBuf,
+    pub bpm: Option<f32>,
+}
+
+/// Spawns a thread that estimates the tempo of `path`.
+pub fn spawn_bpm_estimate(tx: Sender<BpmMsg>, path: PathBuf) {
+    std::thread::spawn(move || {
+        let bpm = mp_audio::estimate_bpm(&path);
+        let _ = tx.send(BpmMsg { path, bpm });
+    });
+}

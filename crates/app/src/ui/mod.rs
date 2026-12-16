@@ -1,5 +1,6 @@
 //! Shared UI helpers: cards, procedurally painted icons, seek bar, cover art.
 
+pub mod cat;
 pub mod effects;
 pub mod lyrics;
 pub mod player;

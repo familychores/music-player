@@ -2166,6 +2166,9 @@ dependencies = [
 [[package]]
 name = "mp-cat"
 version = "0.1.0"
+dependencies = [
+ "egui",
+]
 
 [[package]]
 name = "mp-lyrics"
@@ -2205,6 +2208,7 @@ dependencies = [
  "egui",
  "image",
  "mp-audio",
+ "mp-cat",
  "mp-lyrics",
  "mp-theme",
  "serde",

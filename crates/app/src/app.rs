@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use eframe::CreationContext;
 use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
 use mp_audio::{Effects, Player, Queue, TrackInfo};
+use mp_cat::CatAnimator;
 use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
 use mp_theme::{Background, BuiltinTheme, Theme};
 
@@ -15,7 +16,7 @@ use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
 use crate::theme_ext::{self, c32, c32a};
 use crate::ui;
-use crate::workers::{self, LyricsMsg};
+use crate::workers::{self, BpmMsg, LyricsMsg};
 
 /// Tabs of the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -25,15 +26,17 @@ pub(crate) enum Tab {
     Lyrics,
     Effects,
     Themes,
+    Cat,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 5] = [
+    pub(crate) const ALL: [Tab; 6] = [
         Tab::Player,
         Tab::Queue,
         Tab::Lyrics,
         Tab::Effects,
         Tab::Themes,
+        Tab::Cat,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -43,6 +46,7 @@ impl Tab {
             Self::Lyrics => "Текст",
             Self::Effects => "Эффекты",
             Self::Themes => "Темы",
+            Self::Cat => "Кот",
         }
     }
 }
@@ -138,12 +142,18 @@ pub struct MusicPlayerApp {
     pub(crate) last_lyric_line: Option<usize>,
     pub(crate) devices: Vec<String>,
     pub(crate) fx_draft: Effects,
+    pub(crate) cat_animator: CatAnimator,
+    pub(crate) bpm: Option<f32>,
+    pub(crate) bpm_analyzing: bool,
+    bpm_tx: Sender<BpmMsg>,
+    bpm_rx: Receiver<BpmMsg>,
 }
 
 impl MusicPlayerApp {
     pub fn new(cc: &CreationContext<'_>) -> Self {
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
         let (lyrics_tx, lyrics_rx) = mpsc::channel();
+        let (bpm_tx, bpm_rx) = mpsc::channel();
         let player = Player::new(None);
         let devices = mp_audio::output_devices();
         let theme = BuiltinTheme::Night.theme();
@@ -172,6 +182,11 @@ impl MusicPlayerApp {
             last_lyric_line: None,
             devices,
             fx_draft,
+            cat_animator: CatAnimator::new(),
+            bpm: None,
+            bpm_analyzing: false,
+            bpm_tx,
+            bpm_rx,
         };
         if let Some(error) = app.player.error().map(str::to_string) {
             app.notify_error(format!("Аудиовыход: {error}"));
@@ -220,11 +235,14 @@ impl MusicPlayerApp {
                 self.track_info = Some(info);
                 self.last_lyric_line = None;
                 self.request_lyrics(path);
+                self.start_bpm_analysis(path);
             }
             Err(error) => {
                 self.notify_error(error.to_string());
                 self.player.stop();
                 self.track_info = None;
+                self.bpm = None;
+                self.bpm_analyzing = false;
             }
         }
     }
@@ -283,6 +301,8 @@ impl MusicPlayerApp {
         self.meta = TrackMeta::default();
         self.lyrics.reset(None);
         self.last_lyric_line = None;
+        self.bpm = None;
+        self.bpm_analyzing = false;
     }
 
     pub(crate) fn add_files(&mut self, files: Vec<PathBuf>) {
@@ -330,7 +350,19 @@ impl MusicPlayerApp {
         }
     }
 
+    fn start_bpm_analysis(&mut self, path: &Path) {
+        self.bpm = None;
+        self.bpm_analyzing = true;
+        workers::spawn_bpm_estimate(self.bpm_tx.clone(), path.to_path_buf());
+    }
+
     fn poll_workers(&mut self) {
+        while let Ok(msg) = self.bpm_rx.try_recv() {
+            if self.player.current_path() == Some(msg.path.as_path()) {
+                self.bpm = msg.bpm;
+                self.bpm_analyzing = false;
+            }
+        }
         while let Ok(msg) = self.lyrics_rx.try_recv() {
             if self.lyrics.path.as_deref() != Some(msg.path.as_path()) {
                 continue;
@@ -712,6 +744,7 @@ impl eframe::App for MusicPlayerApp {
                 Tab::Lyrics => ui::lyrics::show(self, ui),
                 Tab::Effects => ui::effects::show(self, ui),
                 Tab::Themes => ui::themes::show(self, ui),
+                Tab::Cat => ui::cat::show(self, ui),
             });
 
         self.browser_window(ctx);

@@ -8,8 +8,11 @@
 pub mod effects;
 pub mod queue;
 
+mod bpm;
+
 mod player;
 
+pub use bpm::{estimate_bpm, estimate_bpm_of};
 pub use effects::{render_effects, Effects, SpeedMode};
 pub use player::{output_devices, Player, TrackInfo};
 pub use queue::{is_supported_audio, Queue, SUPPORTED_EXTENSIONS};
