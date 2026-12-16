@@ -1,0 +1,12 @@
+[package]
+name = "music-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Minimal music player for Linux"
+
+[[bin]]
+name = "music-player"
+path = "src/main.rs"
+
+[dependencies]
