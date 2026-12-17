@@ -20,3 +20,40 @@ mp-audio = { path = "../audio" }
 mp-overlay = { path = "../overlay" }
 image.workspace = true
 directories.workspace = true
+
+[package.metadata.deb]
+name = "music-player"
+maintainer = "music-player contributors <music-player@example.invalid>"
+copyright = "2026 music-player contributors"
+license-file = ["../../LICENSE", "0"]
+extended-description = """\
+Native Linux desktop music player written in Rust. Plays local mp3, ogg, \
+flac and wav files, renders effects (bass boost, reverb, echo, 8D audio) in \
+background threads, ships minimalist cosmic themes, supports PNG/JPEG/animated \
+GIF window backgrounds and manual cover art with a spinning vinyl animation, \
+and provides an always-on-top overlay viewport.\
+"""
+depends = "$auto"
+section = "sound"
+priority = "optional"
+revision = "1"
+assets = [
+    ["target/release/music-player", "usr/bin/", "755"],
+    ["../../packaging/music-player.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/music-player.svg", "usr/share/icons/hicolor/scalable/apps/", "644"],
+    ["../../LICENSE-APACHE", "usr/share/doc/music-player/", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "music-player"
+release = "1"
+summary = "Minimal local music player for Linux with themes, effects, cover art and GIF backgrounds"
+license = "MIT AND Apache-2.0"
+url = "https://github.com/kizar4ik/music-player"
+assets = [
+    { source = "target/release/music-player", dest = "/usr/bin/music-player", mode = "755" },
+    { source = "packaging/music-player.desktop", dest = "/usr/share/applications/music-player.desktop", mode = "644" },
+    { source = "packaging/music-player.svg", dest = "/usr/share/icons/hicolor/scalable/apps/music-player.svg", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/music-player/LICENSE", mode = "644", doc = true },
+    { source = "LICENSE-APACHE", dest = "/usr/share/licenses/music-player/LICENSE-APACHE", mode = "644", doc = true },
+]

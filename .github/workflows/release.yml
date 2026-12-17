@@ -1,0 +1,151 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Версия без префикса v (должна совпадать с Cargo.toml)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_TOOLCHAIN: "1.100.1"
+  CARGO_DEB_VERSION: "3.8.0"
+  CARGO_GENERATE_RPM_VERSION: "0.21.1"
+
+jobs:
+  release:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: version
+        run: |
+          set -euo pipefail
+          manifest_version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${{ github.event.inputs.version }}"
+            version="${version:-$manifest_version}"
+          fi
+          if [ "$version" != "$manifest_version" ]; then
+            echo "::error::Version '$version' does not match workspace Cargo.toml version '$manifest_version'"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Building Music Player $version"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config curl ca-certificates file dpkg-dev \
+            libasound2-dev libwayland-dev libxkbcommon-dev \
+            libx11-dev libxcursor-dev libxi-dev libxrandr-dev \
+            libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev libfreetype6-dev \
+            squashfs-tools
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+
+      - name: Cache cargo registry and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-${{ env.RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-${{ env.RUST_TOOLCHAIN }}-
+
+      - name: Install cargo-deb
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deb@${{ env.CARGO_DEB_VERSION }}
+
+      - name: Install cargo-generate-rpm
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-generate-rpm@${{ env.CARGO_GENERATE_RPM_VERSION }}
+
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace
+
+      - name: Build release binary
+        run: cargo build --release --locked -p music-player
+
+      - name: Create source tarball
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          mkdir -p dist
+          git archive --format=tar.gz --prefix=music-player-$VERSION/ -o dist/music-player-$VERSION.tar.gz HEAD
+          tar -tzf "dist/music-player-$VERSION.tar.gz" | head -n 5
+
+      - name: Build AppImage
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          packaging/make-appimage.sh "$VERSION" target/release/music-player \
+            "dist/music-player-$VERSION-x86_64.AppImage"
+
+      - name: Build DEB
+        run: |
+          set -euo pipefail
+          cargo deb --locked --no-build --package music-player --output dist
+
+      - name: Build RPM
+        run: |
+          set -euo pipefail
+          cargo generate-rpm --package crates/app --output dist
+
+      - name: Prepare PKGBUILD and checksums
+        run: |
+          set -euo pipefail
+          VERSION="${{ steps.version.outputs.version }}"
+          TARBALL="dist/music-player-$VERSION.tar.gz"
+          SHA256="$(sha256sum "$TARBALL" | awk '{print $1}')"
+          sed \
+            -e "s/^pkgver=.*/pkgver=$VERSION/" \
+            -e "s/^sha256sums=('SKIP')/sha256sums=('$SHA256')/" \
+            packaging/PKGBUILD > dist/PKGBUILD
+          grep -q "sha256sums=('$SHA256')" dist/PKGBUILD
+          grep -q "^pkgver=$VERSION$" dist/PKGBUILD
+          (cd dist && sha256sum *.AppImage *.deb *.rpm "music-player-$VERSION.tar.gz" > SHA256SUMS)
+          ls -lh dist
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: music-player-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          gh release create "$GITHUB_REF_NAME" dist/* \
+            --title "Music Player ${{ steps.version.outputs.version }}" \
+            --generate-notes

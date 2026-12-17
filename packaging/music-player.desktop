@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=Music Player
+Name[ru]=Music Player
+GenericName=Music Player
+GenericName[ru]=Музыкальный проигрыватель
+Comment=Local music player with cosmic themes, effects, cover art, GIF backgrounds and an overlay
+Comment[ru]=Локальный музыкальный проигрыватель с космическими темами, эффектами, обложками, GIF-фонами и оверлеем
+Exec=music-player
+Icon=music-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;player;mp3;flac;ogg;wav;
+StartupNotify=true
+StartupWMClass=music-player

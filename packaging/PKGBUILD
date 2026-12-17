@@ -1,0 +1,26 @@
+# Maintainer: music-player contributors <music-player@example.invalid>
+pkgname=music-player
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Minimal local music player for Linux with cosmic themes, effects, cover art, GIF backgrounds and an overlay"
+arch=('x86_64')
+url="https://github.com/kizar4ik/music-player"
+license=('MIT' 'Apache-2.0')
+depends=('alsa-lib' 'pipewire' 'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libglvnd' 'fontconfig' 'freetype2')
+makedepends=('cargo' 'rust')
+source=("music-player-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "music-player-$pkgver"
+  cargo build --release --locked --package music-player
+}
+
+package() {
+  cd "music-player-$pkgver"
+  install -Dm755 target/release/music-player "$pkgdir/usr/bin/music-player"
+  install -Dm644 packaging/music-player.desktop "$pkgdir/usr/share/applications/music-player.desktop"
+  install -Dm644 packaging/music-player.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/music-player.svg"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+}
