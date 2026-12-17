@@ -1,6 +1,6 @@
 //! "Эффекты" tab: gain, bass boost, speed presets, reverb, echo, 8D.
 
-use egui::{RichText, Ui};
+use egui::{RichText, ScrollArea, Ui};
 use mp_audio::SpeedMode;
 
 use crate::app::MusicPlayerApp;
@@ -10,29 +10,33 @@ use crate::ui::{card, ghost_button};
 pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
     let theme = app.theme.clone();
 
-    egui::ScrollArea::vertical()
+    ScrollArea::vertical()
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.add_space(2.0);
             ui.label(
                 RichText::new("Эффекты")
-                    .size(20.0)
+                    .size(24.0)
                     .strong()
                     .color(c32(theme.text)),
             );
             ui.label(
                 RichText::new(
-                    "Обработка выполняется через vf_audio-fx: трек перерисовывается на лету, позиция и пауза сохраняются.",
+                    "Обработка идёт через vf_audio-fx. Трек пересчитывается в фоновом потоке — интерфейс не замирает, позиция и пауза сохраняются.",
                 )
                 .color(c32(theme.text_muted)),
             );
-            ui.add_space(10.0);
+            ui.add_space(12.0);
 
             card(&theme).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 let fx = &mut app.fx_draft;
 
-                ui.label(RichText::new("Скорость и высота").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Скорость и высота")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 ui.add_space(4.0);
                 egui::ComboBox::from_id_salt("speed-mode")
                     .selected_text(fx.speed.label())
@@ -58,7 +62,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 ui.add_space(8.0);
 
                 ui.label(RichText::new("Усиление").strong().color(c32(theme.text)));
-                let slider = ui.add(
+                ui.add(
                     egui::Slider::new(&mut fx.gain, 0.0..=2.0)
                         .text("×")
                         .fixed_decimals(2),
@@ -68,13 +72,16 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                         .small()
                         .color(c32(theme.text_muted)),
                 );
-                let _ = slider;
 
                 ui.add_space(12.0);
                 ui.separator();
                 ui.add_space(8.0);
 
-                ui.label(RichText::new("Тон и пространство").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Тон и пространство")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 ui.add_space(4.0);
                 ui.checkbox(
                     &mut fx.bass_boost,
@@ -92,7 +99,11 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
 
             card(&theme).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Цепочка обработки").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Цепочка обработки")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 ui.add_space(4.0);
                 ui.label(
                     RichText::new(
@@ -103,15 +114,14 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     .color(c32(theme.text_muted)),
                 );
                 ui.add_space(4.0);
-                ui.label(
-                    RichText::new(if app.player.effects().is_active() {
-                        "Статус: эффекты активны и применены к текущему треку."
-                    } else {
-                        "Статус: эффекты выключены."
-                    })
-                    .small()
-                    .color(c32a(theme.accent, 0.9)),
-                );
+                let status = if app.preparing {
+                    "Применяется в фоновом потоке…"
+                } else if app.fx_draft.is_active() {
+                    "Статус: эффекты активны."
+                } else {
+                    "Статус: эффекты выключены."
+                };
+                ui.label(RichText::new(status).small().color(c32a(theme.accent, 0.9)));
             });
 
             ui.add_space(10.0);
@@ -123,7 +133,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
         });
 
     // Apply once the pointer is released so dragging the slider does not
-    // trigger an offline re-render on every frame.
+    // restart a background render on every frame.
     let pointer_down = ui.ctx().input(|i| i.pointer.any_down());
     let draft = app.fx_draft.clone().sanitized();
     if draft != *app.player.effects() && !pointer_down {

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/app", "crates/audio", "crates/search", "crates/theme", "crates/overlay", "crates/cat", "crates/lyrics"]
+members = ["crates/app", "crates/audio", "crates/theme", "crates/overlay"]
 
 [workspace.package]
 version = "0.1.0"
@@ -15,13 +15,12 @@ vf_audio-fx = "=0.1.0"
 vf_audio = "=0.1.0"
 vf_audio-player = "=0.1.0"
 cpal = "=0.15.3"
-reqwest = { version = "=0.12.12", default-features = false, features = ["rustls-tls", "blocking"] }
 directories = "=6.0.0"
 serde = { version = "=1.0.219", features = ["derive"] }
 toml = "=0.8.19"
 # Transitive pin: toml 0.8.19 fails to build with toml_edit >= 0.22.25.
 toml_edit = "=0.22.24"
-image = { version = "=0.25.5", default-features = false, features = ["png", "jpeg"] }
+image = { version = "=0.25.5", default-features = false, features = ["png", "jpeg", "gif"] }
 
 [profile.release]
 opt-level = 3

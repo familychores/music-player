@@ -110,6 +110,29 @@ impl Queue {
         self.select(prev)
     }
 
+    /// Shuffles the track order in place (Fisher–Yates with a time-seeded
+    /// xorshift) and keeps `current` pointing at the same track.
+    pub fn shuffle(&mut self) {
+        if self.tracks.len() < 2 {
+            return;
+        }
+        let current = self.current().cloned();
+        let mut seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos() as u64)
+            .unwrap_or(0x1234_5678)
+            .wrapping_add(self.tracks.len() as u64)
+            .max(1);
+        for i in (1..self.tracks.len()).rev() {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let j = (seed % (i as u64 + 1)) as usize;
+            self.tracks.swap(i, j);
+        }
+        self.current = current.and_then(|c| self.tracks.iter().position(|p| *p == c));
+    }
+
     pub fn clear(&mut self) {
         self.tracks.clear();
         self.current = None;
@@ -138,6 +161,22 @@ mod tests {
         q.remove(0);
         assert_eq!(q.current(), None);
         assert!(q.is_empty());
+    }
+
+    #[test]
+    fn shuffle_keeps_tracks_and_selection() {
+        let mut q = Queue::new();
+        for i in 0..20 {
+            q.push(format!("/track-{i}.mp3"));
+        }
+        q.select(7);
+        let mut before: Vec<PathBuf> = q.tracks().to_vec();
+        q.shuffle();
+        let mut after: Vec<PathBuf> = q.tracks().to_vec();
+        assert_eq!(q.current(), Some(&PathBuf::from("/track-7.mp3")));
+        before.sort();
+        after.sort();
+        assert_eq!(before, after);
     }
 
     #[test]

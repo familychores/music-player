@@ -1,5 +1,6 @@
 //! Settings persisted in the XDG config directory (`config.toml`).
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use directories::ProjectDirs;
@@ -11,13 +12,13 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
-    /// Built-in theme id (`console`, `night`, …) or `custom`.
+    /// Built-in theme id (`cosmos`, `aurora`, …) or `custom`.
     pub theme_id: String,
     /// Custom theme TOML when `theme_id == "custom"`.
     pub custom_theme: Option<String>,
     /// Contents of the TOML editor (restored between sessions).
     pub theme_toml: String,
-    /// Window background.
+    /// Window background (theme default, gradient, or PNG/JPEG/GIF image).
     pub background: Background,
     /// Player volume, `0.0..=1.0`.
     pub volume: f32,
@@ -26,26 +27,24 @@ pub struct Settings {
     pub device: Option<String>,
     /// Audio effects (gain, bass boost, speed, reverb, echo, 8D).
     pub effects: Effects,
+    /// Repeat the current track when it ends.
+    pub repeat: bool,
     /// Playlist queue (paths that still exist are restored).
     pub queue: Vec<PathBuf>,
     /// Last selected track in the queue.
     pub last_track: Option<PathBuf>,
+    /// Manually chosen cover images per track (`track path -> image path`).
+    pub covers: HashMap<String, PathBuf>,
     pub overlay_visible: bool,
     pub overlay_click_through: bool,
     pub overlay_position: Option<[f32; 2]>,
     pub overlay_opacity: f32,
-    pub overlay_show_lyrics: bool,
-    pub spotify_client_id: String,
-    pub spotify_client_secret: String,
-    pub spotify_access_token: String,
-    pub yandex_token: String,
-    pub yandex_client_id: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme_id: BuiltinTheme::Night.id().to_string(),
+            theme_id: BuiltinTheme::Cosmos.id().to_string(),
             custom_theme: None,
             theme_toml: String::new(),
             background: Background::default(),
@@ -53,18 +52,14 @@ impl Default for Settings {
             muted: false,
             device: None,
             effects: Effects::default(),
+            repeat: false,
             queue: Vec::new(),
             last_track: None,
+            covers: HashMap::new(),
             overlay_visible: false,
             overlay_click_through: false,
             overlay_position: None,
             overlay_opacity: 0.92,
-            overlay_show_lyrics: true,
-            spotify_client_id: String::new(),
-            spotify_client_secret: String::new(),
-            spotify_access_token: String::new(),
-            yandex_token: String::new(),
-            yandex_client_id: String::new(),
         }
     }
 }
@@ -137,19 +132,11 @@ impl Settings {
         if let Background::Blur { radius, .. } = &mut self.background {
             *radius = if radius.is_finite() { radius.clamp(40.0, 400.0) } else { 150.0 };
         }
-        for key in [
-            &mut self.spotify_client_id,
-            &mut self.spotify_client_secret,
-            &mut self.spotify_access_token,
-            &mut self.yandex_token,
-            &mut self.yandex_client_id,
-        ] {
-            *key = key.trim().to_string();
-        }
+        self.covers.retain(|track, cover| !track.is_empty() && !cover.as_os_str().is_empty());
     }
 }
 
-/// Resolves a theme id (+ optional custom TOML) into a theme; falls back to Night.
+/// Resolves a theme id (+ optional custom TOML) into a theme; falls back to Cosmos.
 pub fn theme_from_id(id: &str, custom_toml: Option<&str>) -> Theme {
     if id == "custom" {
         if let Some(text) = custom_toml {
@@ -162,7 +149,7 @@ pub fn theme_from_id(id: &str, custom_toml: Option<&str>) -> Theme {
         .iter()
         .find(|b| b.id() == id)
         .map(|b| b.theme())
-        .unwrap_or_else(|| BuiltinTheme::Night.theme())
+        .unwrap_or_else(|| BuiltinTheme::Cosmos.theme())
 }
 
 #[cfg(test)]
@@ -179,13 +166,15 @@ mod tests {
         let s = Settings {
             volume: 0.42,
             effects: base_effects,
-            theme_id: "cherry".into(),
+            theme_id: "sakura".into(),
+            repeat: true,
             background: Background::Gradient {
                 from: mp_theme::Rgba::rgb(1, 2, 3),
                 to: mp_theme::Rgba::rgb(4, 5, 6),
                 angle_deg: 45.0,
             },
             queue: vec![PathBuf::from("/music/a.mp3")],
+            covers: HashMap::from([("/music/a.mp3".to_string(), PathBuf::from("/music/a.jpg"))]),
             overlay_position: Some([10.0, 20.0]),
             ..Settings::default()
         };
@@ -204,24 +193,33 @@ mod tests {
             volume: 9.0,
             overlay_opacity: 0.01,
             effects,
-            spotify_client_id: "  id  ".into(),
+            covers: HashMap::from([
+                ("/a.mp3".to_string(), PathBuf::from("/a.jpg")),
+                ("/b.mp3".to_string(), PathBuf::new()),
+            ]),
             ..Settings::default()
         };
         s.sanitize();
         assert_eq!(s.volume, 1.0);
         assert_eq!(s.overlay_opacity, 0.3);
         assert_eq!(s.effects.gain, 1.0);
-        assert_eq!(s.spotify_client_id, "id");
+        assert_eq!(s.covers.len(), 1);
     }
 
     #[test]
-    fn unknown_ids_fall_back_to_night() {
+    fn unknown_ids_fall_back_to_cosmos() {
         let t = theme_from_id("does-not-exist", None);
-        assert_eq!(t.name, BuiltinTheme::Night.theme().name);
+        assert_eq!(t.name, BuiltinTheme::Cosmos.theme().name);
         let t = theme_from_id("custom", Some("not toml ["));
-        assert_eq!(t.name, BuiltinTheme::Night.theme().name);
-        let custom = BuiltinTheme::Space.theme().to_toml().unwrap();
+        assert_eq!(t.name, BuiltinTheme::Cosmos.theme().name);
+        let custom = BuiltinTheme::Pearl.theme().to_toml().unwrap();
         let t = theme_from_id("custom", Some(&custom));
-        assert_eq!(t.name, BuiltinTheme::Space.theme().name);
+        assert_eq!(t.name, BuiltinTheme::Pearl.theme().name);
+    }
+
+    #[test]
+    fn default_theme_id_is_valid() {
+        let s = Settings::default();
+        assert_eq!(theme_from_id(&s.theme_id, None), BuiltinTheme::Cosmos.theme());
     }
 }

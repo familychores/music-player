@@ -1,4 +1,4 @@
-//! "Настройки" tab: XDG config, audio device, overlay, search keys.
+//! "Настройки" tab: XDG config, audio device, overlay, library.
 
 use egui::{RichText, ScrollArea, Ui};
 
@@ -15,7 +15,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             ui.add_space(2.0);
             ui.label(
                 RichText::new("Настройки")
-                    .size(20.0)
+                    .size(24.0)
                     .strong()
                     .color(c32(theme.text)),
             );
@@ -25,18 +25,27 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 )
                 .color(c32(theme.text_muted)),
             );
-            ui.add_space(10.0);
+            ui.add_space(12.0);
 
             // --- Config file ---
             card(&theme).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Файл настроек").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Файл настроек")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 let path = crate::settings::config_path()
                     .map(|p| p.display().to_string())
                     .unwrap_or_else(|| "не удалось определить XDG config".to_string());
                 ui.add(
-                    egui::Label::new(RichText::new(path).small().monospace().color(c32(theme.text_muted)))
-                        .truncate(),
+                    egui::Label::new(
+                        RichText::new(path)
+                            .small()
+                            .monospace()
+                            .color(c32(theme.text_muted)),
+                    )
+                    .truncate(),
                 );
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
@@ -49,9 +58,6 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     if ghost_button(ui, "Темы и фон", &theme).clicked() {
                         app.tab = Tab::Themes;
                     }
-                    if ghost_button(ui, "Онлайн-поиск", &theme).clicked() {
-                        app.tab = Tab::Search;
-                    }
                 });
             });
             ui.add_space(10.0);
@@ -59,7 +65,11 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             // --- Audio output ---
             card(&theme).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(RichText::new("Аудиовыход").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Аудиовыход")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 ui.add_space(4.0);
                 let current = app.player.device_name().map(str::to_string);
                 let devices = app.devices.clone();
@@ -110,7 +120,11 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     );
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Громкость").strong().color(c32(theme.text)));
+                ui.label(
+                    RichText::new("Громкость")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
                 let mut volume = app.player.volume();
                 let mut muted = app.player.is_muted();
                 ui.horizontal(|ui| {
@@ -128,6 +142,40 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     );
                     if ui.checkbox(&mut muted, "Без звука").changed() {
                         app.player.set_muted(muted);
+                    }
+                });
+            });
+            ui.add_space(10.0);
+
+            // --- Playback & covers ---
+            card(&theme).show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new("Воспроизведение и обложки")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
+                ui.add_space(4.0);
+                ui.checkbox(&mut app.repeat, "Повторять текущий трек по окончании");
+                ui.label(
+                    RichText::new(
+                        "Обложка трека выбирается вручную на вкладке «Плеер» (кнопка «Обложка…») или перетаскиванием картинки на окно. Если обложка не задана, ищутся cover.jpg / folder.jpg / front.png рядом с треком.",
+                    )
+                    .small()
+                    .color(c32(theme.text_muted)),
+                );
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(format!("Сохранено обложек: {}", app.covers.len()))
+                            .small()
+                            .color(c32(theme.text_muted)),
+                    );
+                    if ghost_button(ui, "Забыть все обложки", &theme).clicked() {
+                        app.covers.clear();
+                        app.thumbs.clear();
+                        app.cover_art = crate::cover::CoverArt::default();
+                        app.notify("Обложки треков сброшены");
                     }
                 });
             });
@@ -153,10 +201,6 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     &mut app.overlay_config.click_through,
                     "Сквозные клики (мышь проходит сквозь оверлей)",
                 );
-                ui.checkbox(
-                    &mut app.overlay_config.show_lyrics,
-                    "Показывать строку текста в оверлее",
-                );
                 ui.add(
                     egui::Slider::new(&mut app.overlay_config.opacity, 0.3..=1.0)
                         .text("Непрозрачность карточки"),
@@ -173,32 +217,14 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                         }
                     } else {
                         ui.label(
-                            RichText::new("Позиция окна: по умолчанию (перетаскивается за заголовок)")
-                                .small()
-                                .color(c32(theme.text_muted)),
+                            RichText::new(
+                                "Позиция окна: по умолчанию (перетаскивается за заголовок)",
+                            )
+                            .small()
+                            .color(c32(theme.text_muted)),
                         );
                     }
                 });
-            });
-            ui.add_space(10.0);
-
-            // --- Search keys ---
-            card(&theme).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.label(
-                    RichText::new("Ключи поисковых провайдеров")
-                        .strong()
-                        .color(c32(theme.text)),
-                );
-                ui.label(
-                    RichText::new(
-                        "Spotify и Яндекс Музыка — заглушки: с ключами поиск всё равно не реализован, без ключей показывается понятная ошибка. Ключи сохраняются в config.toml.",
-                    )
-                    .small()
-                    .color(c32(theme.text_muted)),
-                );
-                ui.add_space(6.0);
-                crate::ui::search::credentials_editor(ui, &mut app.search.credentials);
             });
 
             ui.add_space(8.0);
@@ -207,7 +233,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     "Активно: тема «{}», фон «{}», эффекты: {}.",
                     app.theme.name,
                     app.background.kind_label(),
-                    if app.player.effects().is_active() {
+                    if app.fx_draft.is_active() {
                         "включены"
                     } else {
                         "выключены"

@@ -30,15 +30,6 @@ pub fn viewport_id() -> ViewportId {
     ViewportId::from_hash_of(VIEWPORT_KEY)
 }
 
-/// Lyric line shown in the overlay.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct LyricView {
-    /// Line text.
-    pub text: String,
-    /// Karaoke fill fraction, `0.0..=1.0` of the line width.
-    pub fill: f32,
-}
-
 /// Everything the overlay renders. Updated by the app every tick.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct OverlayModel {
@@ -50,7 +41,6 @@ pub struct OverlayModel {
     pub has_track: bool,
     pub volume: f32,
     pub muted: bool,
-    pub lyric: Option<LyricView>,
 }
 
 /// Overlay configuration shared with the main window.
@@ -63,8 +53,6 @@ pub struct OverlayConfig {
     pub position: Option<[f32; 2]>,
     /// Card opacity, `0.3..=1.0`.
     pub opacity: f32,
-    /// Show the lyrics line inside the overlay.
-    pub show_lyrics: bool,
 }
 
 impl Default for OverlayConfig {
@@ -74,7 +62,6 @@ impl Default for OverlayConfig {
             click_through: false,
             position: None,
             opacity: 0.92,
-            show_lyrics: true,
         }
     }
 }
@@ -317,24 +304,6 @@ fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32) {
     }
 }
 
-/// Draws one clipped karaoke line centered in `rect`.
-pub fn draw_karaoke_line(ui: &Ui, rect: Rect, text: &str, fill: f32, font: FontId, base: Color32, accent: Color32) {
-    let painter = ui.painter().with_clip_rect(rect);
-    let base_galley = painter.layout_no_wrap(text.to_string(), font.clone(), base);
-    let width = base_galley.size().x;
-    let pos = pos2(rect.center().x - width / 2.0, rect.center().y - base_galley.size().y / 2.0);
-    painter.galley(pos, base_galley, base);
-    let fill_w = fill.clamp(0.0, 1.0) * width;
-    if fill_w > 0.5 {
-        let clip = Rect::from_min_size(pos, vec2(fill_w, rect.height())).intersect(rect);
-        if clip.width() > 0.0 {
-            let accent_painter = painter.with_clip_rect(clip);
-            let accent_galley = accent_painter.layout_no_wrap(text.to_string(), font, accent);
-            accent_painter.galley(pos, accent_galley, accent);
-        }
-    }
-}
-
 fn format_time(secs: f64) -> String {
     let secs = secs.max(0.0);
     let total = secs as u64;
@@ -500,23 +469,8 @@ fn overlay_ui(
         muted,
     );
 
-    // --- Lyric line ---
-    let lyric_y = y + 37.0;
-    let lyric_rect = Rect::from_min_size(pos2(x0, lyric_y), vec2(width, 17.0));
-    if let Some(lyric) = &model.lyric {
-        draw_karaoke_line(
-            ui,
-            lyric_rect,
-            &lyric.text,
-            lyric.fill,
-            FontId::proportional(13.0),
-            muted,
-            accent,
-        );
-    }
-
     // --- Progress bar ---
-    let bar_y = lyric_y + 21.0;
+    let bar_y = y + 42.0;
     let bar = Rect::from_min_size(pos2(x0, bar_y), vec2(width, 4.0));
     painter.rect_filled(bar, 2.0, tint(theme.progress_track, opacity));
     let frac = if model.duration > 0.0 {

@@ -1,12 +1,20 @@
-//! Window background painting: theme default, solid, gradient, procedural
-//! blur and user images (PNG/JPEG via the `image` crate).
+//! Window background painting: theme default (cosmic gradient with soft
+//! glow and stars), solid, gradient, procedural blur and user images
+//! (PNG / JPEG / animated GIF via the `image` crate).
+//!
+//! Image decoding runs on a worker thread so choosing a large GIF or a huge
+//! photo never blocks the UI thread.
 
-use std::path::PathBuf;
+use std::io::BufReader;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver};
+use std::time::{Duration, Instant};
 
 use egui::{pos2, vec2, Color32, Context, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions};
 use mp_theme::{Background, Rgba, Theme};
 
-use crate::theme_ext::{c32, c32a};
+use self::background_decode::decode_frames;
+use crate::theme_ext::{c32, c32a, luminance};
 
 /// Kind of background (for the editor combo box).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -29,11 +37,11 @@ impl BgKind {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Theme => "Как в теме",
+            Self::Theme => "Как в теме (космический градиент)",
             Self::Solid => "Сплошной цвет",
             Self::Gradient => "Градиент",
-            Self::Blur => "Размытие (процедурное)",
-            Self::Image => "Картинка",
+            Self::Blur => "Свечение (процедурное)",
+            Self::Image => "Картинка или GIF",
         }
     }
 
@@ -80,13 +88,40 @@ struct ImageKey {
     blur_milli: i32,
 }
 
-/// Caches the uploaded background texture.
-#[derive(Default)]
+struct Pending {
+    rx: Receiver<Result<DecodedBackground, String>>,
+}
+
+/// Decoded frames plus per-frame delays (seconds).
+pub(crate) struct DecodedBackground {
+    pub frames: Vec<([usize; 2], Vec<u8>)>,
+    pub delays: Vec<f32>,
+}
+
+/// Caches the uploaded background textures and animates GIF frames.
 pub struct BackgroundRenderer {
     key: Option<ImageKey>,
-    texture: Option<TextureHandle>,
+    textures: Vec<TextureHandle>,
+    delays: Vec<f32>,
+    frame_started: Instant,
+    frame_index: usize,
+    pending: Option<Pending>,
     /// Last image loading error (shown in the themes tab).
     pub error: Option<String>,
+}
+
+impl Default for BackgroundRenderer {
+    fn default() -> Self {
+        Self {
+            key: None,
+            textures: Vec::new(),
+            delays: Vec::new(),
+            frame_started: Instant::now(),
+            frame_index: 0,
+            pending: None,
+            error: None,
+        }
+    }
 }
 
 impl BackgroundRenderer {
@@ -94,12 +129,7 @@ impl BackgroundRenderer {
     pub fn paint(&mut self, ctx: &Context, screen: Rect, theme: &Theme, bg: &Background) {
         let painter = ctx.layer_painter(egui::LayerId::background());
         match bg {
-            Background::ThemeDefault => paint_vertical_gradient(
-                &painter,
-                screen,
-                c32(theme.window_bg),
-                c32(theme.window_bg_alt),
-            ),
+            Background::ThemeDefault => paint_theme_default(&painter, screen, theme),
             Background::Solid { color } => {
                 painter.rect_filled(screen, 0.0, c32(*color));
             }
@@ -114,88 +144,268 @@ impl BackgroundRenderer {
                 radius,
             } => {
                 painter.rect_filled(screen, 0.0, c32(*color));
-                paint_blur_blobs(&painter, screen, *accent, *radius);
+                paint_blur_blobs(&painter, screen, *accent, *radius, 0.42);
             }
             Background::Image { path, dim, blur } => {
-                self.ensure_texture(ctx, path, *dim, *blur);
-                if let Some(texture) = &self.texture {
+                self.ensure_loaded(ctx, path, *dim, *blur);
+                if self.textures.is_empty() {
+                    paint_theme_default(&painter, screen, theme);
+                } else {
+                    let frame = self.current_frame();
+                    let texture = &self.textures[frame];
                     let uv = cover_uv(screen.size(), texture.size_vec2());
                     painter.image(texture.id(), screen, uv, Color32::WHITE);
-                    // A subtle theme-colored veil keeps UI text readable on bright photos.
-                    painter.rect_filled(screen, 0.0, c32a(theme.window_bg, 0.22));
-                } else {
-                    paint_vertical_gradient(
-                        &painter,
-                        screen,
-                        c32(theme.window_bg),
-                        c32(theme.window_bg_alt),
-                    );
+                    // A soft theme-colored veil keeps UI text readable on bright photos.
+                    painter.rect_filled(screen, 0.0, c32a(theme.window_bg, 0.18));
+                    if let Some(remaining) = self.next_frame_in() {
+                        ctx.request_repaint_after(remaining);
+                    }
                 }
             }
         }
     }
 
-    fn ensure_texture(&mut self, ctx: &Context, path: &PathBuf, dim: f32, blur: f32) {
+    fn current_frame(&mut self) -> usize {
+        let count = self.textures.len();
+        if count <= 1 || self.delays.len() != count {
+            return 0;
+        }
+        let total: f32 = self.delays.iter().sum();
+        if total <= 0.0 {
+            return 0;
+        }
+        let mut pos = self.frame_started.elapsed().as_secs_f32() % total;
+        let mut index = 0usize;
+        while index < count - 1 && pos >= self.delays[index] {
+            pos -= self.delays[index];
+            index += 1;
+        }
+        self.frame_index = index;
+        index
+    }
+
+    fn next_frame_in(&self) -> Option<Duration> {
+        let count = self.textures.len();
+        if count <= 1 || self.delays.len() != count {
+            return None;
+        }
+        let total: f32 = self.delays.iter().sum();
+        if total <= 0.0 {
+            return None;
+        }
+        let pos = self.frame_started.elapsed().as_secs_f32() % total;
+        let mut acc = 0.0_f32;
+        for delay in &self.delays {
+            acc += *delay;
+            if pos < acc {
+                return Some(Duration::from_secs_f32((acc - pos).max(0.01)));
+            }
+        }
+        Some(Duration::from_millis(50))
+    }
+
+    fn ensure_loaded(&mut self, ctx: &Context, path: &Path, dim: f32, blur: f32) {
         let key = ImageKey {
-            path: path.clone(),
+            path: path.to_path_buf(),
             dim_milli: (dim * 1000.0) as i32,
             blur_milli: (blur * 1000.0) as i32,
         };
-        if self.key.as_ref() == Some(&key) {
-            return;
-        }
-        self.key = Some(key);
-        self.texture = None;
-        self.error = None;
-        if path.as_os_str().is_empty() {
-            self.error = Some("Укажите путь к изображению (PNG или JPEG)".to_string());
-            return;
-        }
-        match load_image(path, dim, blur) {
-            Ok((size, rgba)) => {
-                let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                self.texture = Some(ctx.load_texture("background-image", image, TextureOptions::LINEAR));
+        if self.key.as_ref() != Some(&key) {
+            self.key = Some(key.clone());
+            self.textures.clear();
+            self.delays.clear();
+            self.pending = None;
+            self.error = None;
+            if path.as_os_str().is_empty() {
+                self.error = Some("Укажите путь к изображению (PNG, JPEG или GIF)".to_string());
+                return;
             }
-            Err(error) => self.error = Some(error),
+            let (tx, rx) = mpsc::channel();
+            let thread_path = path.to_path_buf();
+            std::thread::spawn(move || {
+                let _ = tx.send(decode_frames(&thread_path, dim, blur));
+            });
+            self.pending = Some(Pending { rx });
+        }
+
+        let ready = self
+            .pending
+            .as_ref()
+            .map(|p| p.rx.try_recv())
+            .unwrap_or(Err(mpsc::TryRecvError::Empty));
+        match ready {
+            Ok(Ok(decoded)) => {
+                self.pending = None;
+                for (index, (size, rgba)) in decoded.frames.into_iter().enumerate() {
+                    let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                    let name = format!("background-image-{index}");
+                    self.textures
+                        .push(ctx.load_texture(name, image, TextureOptions::LINEAR));
+                }
+                self.delays = decoded.delays;
+                self.frame_started = Instant::now();
+            }
+            Ok(Err(error)) => {
+                self.pending = None;
+                self.error = Some(error);
+            }
+            Err(mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.pending = None;
+                self.error = Some("Не удалось загрузить изображение".to_string());
+            }
         }
     }
 }
 
-/// Loads an image, optionally blurs and dims it. Returns `(size, rgba)`.
-fn load_image(path: &PathBuf, dim: f32, blur: f32) -> Result<([usize; 2], Vec<u8>), String> {
+/// Decodes static images and animated GIFs on a worker thread.
+pub(crate) mod background_decode {
+    use super::*;
+    use image::codecs::gif::GifDecoder;
     use image::imageops::FilterType;
+    use image::{AnimationDecoder, RgbaImage};
 
-    let image = image::open(path)
-        .map_err(|e| format!("Не удалось открыть изображение {}: {e}", path.display()))?;
-    let mut rgba = image.to_rgba8();
-    if rgba.width() == 0 || rgba.height() == 0 {
-        return Err("Пустое изображение".to_string());
-    }
+    /// Largest background dimension kept for static images.
     const MAX_WIDTH: u32 = 1920;
-    if rgba.width() > MAX_WIDTH {
-        let new_h = (u64::from(rgba.height()) * u64::from(MAX_WIDTH) / u64::from(rgba.width())).max(1) as u32;
-        rgba = image::imageops::resize(&rgba, MAX_WIDTH, new_h, FilterType::Triangle);
-    }
-    if blur > 0.005 {
-        let (w, h) = (rgba.width(), rgba.height());
-        let small_w = (w as f32 * 0.25).max(2.0).round() as u32;
-        let small_h = (h as f32 * 0.25).max(2.0).round() as u32;
-        let small = image::imageops::resize(&rgba, small_w, small_h, FilterType::Triangle);
-        let sigma = (blur.clamp(0.0, 1.0) * small_w as f32 * 0.04).max(0.5);
-        let blurred = image::imageops::blur(&small, sigma);
-        rgba = image::imageops::resize(&blurred, w, h, FilterType::Triangle);
-    }
-    let (w, h) = (rgba.width(), rgba.height());
-    let mut pixels = rgba.into_raw();
-    if dim > 0.0 {
-        let factor = 1.0 - dim.clamp(0.0, 1.0) * 0.75;
-        for px in pixels.as_chunks_mut::<4>().0 {
-            for channel in &mut px[..3] {
-                *channel = (f32::from(*channel) * factor).round().clamp(0.0, 255.0) as u8;
+    /// Largest width for animated GIF frames (keeps GPU memory bounded).
+    const MAX_GIF_WIDTH: u32 = 1280;
+    /// Maximum number of animated frames uploaded to the GPU.
+    const MAX_GIF_FRAMES: usize = 96;
+
+    /// Loads PNG/JPEG as one frame or GIF as an animated sequence.
+    pub(crate) fn decode_frames(
+        path: &Path,
+        dim: f32,
+        blur: f32,
+    ) -> Result<DecodedBackground, String> {
+        let ext = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if ext == "gif" {
+            let file = std::fs::File::open(path)
+                .map_err(|e| format!("Не удалось открыть {}: {e}", path.display()))?;
+            let decoder = GifDecoder::new(BufReader::new(file))
+                .map_err(|e| format!("Не удалось декодировать GIF {}: {e}", path.display()))?;
+            let mut frames = decoder
+                .into_frames()
+                .collect_frames()
+                .map_err(|e| format!("Не удалось декодировать GIF {}: {e}", path.display()))?;
+            if frames.is_empty() {
+                return Err("GIF не содержит кадров".to_string());
             }
+            frames.truncate(MAX_GIF_FRAMES);
+            let mut out_frames = Vec::with_capacity(frames.len());
+            let mut delays = Vec::with_capacity(frames.len());
+            for frame in frames {
+                let (numer, denom) = frame.delay().numer_denom_ms();
+                let delay = if denom == 0 {
+                    0.08
+                } else {
+                    (numer as f32 / denom as f32 / 1000.0).clamp(0.02, 5.0)
+                };
+                delays.push(delay);
+                let buffer: RgbaImage = frame.into_buffer();
+                out_frames.push(process_rgba(buffer, dim, blur, MAX_GIF_WIDTH)?);
+            }
+            Ok(DecodedBackground {
+                frames: out_frames,
+                delays,
+            })
+        } else {
+            let image = image::open(path)
+                .map_err(|e| format!("Не удалось открыть изображение {}: {e}", path.display()))?;
+            let frame = process_rgba(image.to_rgba8(), dim, blur, MAX_WIDTH)?;
+            Ok(DecodedBackground {
+                frames: vec![frame],
+                delays: vec![0.0],
+            })
         }
     }
-    Ok(([w as usize, h as usize], pixels))
+
+    /// Resizes (bounded by `max_width`), blurs and dims a frame.
+    fn process_rgba(
+        mut rgba: RgbaImage,
+        dim: f32,
+        blur: f32,
+        max_width: u32,
+    ) -> Result<([usize; 2], Vec<u8>), String> {
+        if rgba.width() == 0 || rgba.height() == 0 {
+            return Err("Пустое изображение".to_string());
+        }
+        if rgba.width() > max_width {
+            let new_h = (u64::from(rgba.height()) * u64::from(max_width) / u64::from(rgba.width()))
+                .max(1) as u32;
+            rgba = image::imageops::resize(&rgba, max_width, new_h, FilterType::Triangle);
+        }
+        if blur > 0.005 {
+            let (w, h) = (rgba.width(), rgba.height());
+            let small_w = (w as f32 * 0.25).max(2.0).round() as u32;
+            let small_h = (h as f32 * 0.25).max(2.0).round() as u32;
+            let small = image::imageops::resize(&rgba, small_w, small_h, FilterType::Triangle);
+            let sigma = (blur.clamp(0.0, 1.0) * small_w as f32 * 0.04).max(0.5);
+            let blurred = image::imageops::blur(&small, sigma);
+            rgba = image::imageops::resize(&blurred, w, h, FilterType::Triangle);
+        }
+        let (w, h) = (rgba.width(), rgba.height());
+        let mut pixels = rgba.into_raw();
+        if dim > 0.0 {
+            let factor = 1.0 - dim.clamp(0.0, 1.0) * 0.75;
+            for px in pixels.as_chunks_mut::<4>().0 {
+                for channel in &mut px[..3] {
+                    *channel = (f32::from(*channel) * factor).round().clamp(0.0, 255.0) as u8;
+                }
+            }
+        }
+        Ok(([w as usize, h as usize], pixels))
+    }
+}
+
+/// Cosmic default background: theme gradient, soft accent glows and stars.
+fn paint_theme_default(painter: &Painter, rect: Rect, theme: &Theme) {
+    paint_vertical_gradient(
+        painter,
+        rect,
+        c32(theme.window_bg),
+        c32(theme.window_bg_alt),
+    );
+    let dark = luminance(theme.window_bg) < 0.5;
+    let strength = if dark { 0.55 } else { 0.18 };
+    paint_blur_blobs(painter, rect, theme.accent, 260.0, strength);
+    if dark {
+        paint_stars(painter, rect, theme);
+    }
+}
+
+/// Deterministic star field (no randomness at runtime).
+fn paint_stars(painter: &Painter, rect: Rect, theme: &Theme) {
+    let mut state: u32 = 0x9E37_79B9;
+    let mut next = || -> f32 {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state & 0xFFFF) as f32 / 65535.0
+    };
+    for i in 0..110 {
+        let x = rect.left() + next() * rect.width();
+        let y = rect.top() + next() * rect.height();
+        let size = 0.5 + next() * 1.3;
+        let twinkle = 0.35 + 0.45 * next();
+        let color = if i % 9 == 0 {
+            theme.accent
+        } else if i % 5 == 0 {
+            theme.selection
+        } else {
+            theme.text
+        };
+        painter.circle_filled(pos2(x, y), size, c32a(color, twinkle * 0.75));
+        if i % 17 == 0 {
+            painter.circle_filled(pos2(x, y), size * 3.2, c32a(color, 0.06));
+        }
+    }
 }
 
 fn paint_vertical_gradient(painter: &Painter, rect: Rect, top: Color32, bottom: Color32) {
@@ -233,7 +443,7 @@ fn paint_angled_gradient(painter: &Painter, rect: Rect, from: Rgba, to: Rgba, an
     painter.add(egui::Shape::mesh(mesh));
 }
 
-fn paint_blur_blobs(painter: &Painter, rect: Rect, accent: Rgba, radius: f32) {
+fn paint_blur_blobs(painter: &Painter, rect: Rect, accent: Rgba, radius: f32, strength: f32) {
     let radius = radius.clamp(40.0, 480.0);
     let (w, h) = (rect.width(), rect.height());
     let blobs = [
@@ -242,12 +452,12 @@ fn paint_blur_blobs(painter: &Painter, rect: Rect, accent: Rgba, radius: f32) {
         (rect.left() + w * 0.64, rect.top() + h * 0.82, radius * 1.40, 0.34),
         (rect.left() + w * 0.10, rect.top() + h * 0.86, radius * 0.85, 0.26),
     ];
-    const RINGS: usize = 26;
-    for (cx, cy, blob_radius, strength) in blobs {
+    const RINGS: usize = 24;
+    for (cx, cy, blob_radius, blob_strength) in blobs {
         for i in (0..RINGS).rev() {
             let f = (i + 1) as f32 / RINGS as f32;
             let ring_radius = blob_radius * f;
-            let alpha = strength * (1.0 - f) * 0.42 + 0.012;
+            let alpha = strength * blob_strength * (1.0 - f) * 0.42 + 0.008;
             painter.circle_filled(pos2(cx, cy), ring_radius, c32a(accent, alpha));
         }
     }
@@ -303,5 +513,40 @@ mod tests {
         let solid = BgKind::Solid.default_for(&theme);
         assert!(matches!(solid, Background::Solid { color } if color == theme.window_bg));
         assert_eq!(BgKind::of(&BgKind::Image.default_for(&theme)), BgKind::Image);
+    }
+
+    #[test]
+    fn png_and_jpeg_decode_off_thread() {
+        let dir = std::env::temp_dir().join(format!("mp-bg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let img = image::RgbaImage::from_pixel(8, 4, image::Rgba([200, 100, 50, 255]));
+        let png_path = dir.join("bg.png");
+        img.save(&png_path).unwrap();
+        let decoded = decode_frames(&png_path, 0.0, 0.0).unwrap();
+        assert_eq!(decoded.frames.len(), 1);
+        assert_eq!(decoded.frames[0].0, [8, 4]);
+        assert_eq!(decoded.frames[0].1.len(), 8 * 4 * 4);
+
+        // Build a tiny two-frame GIF with the `gif` encoder bundled with `image`.
+        let gif_path = dir.join("bg.gif");
+        {
+            let file = std::fs::File::create(&gif_path).unwrap();
+            let mut encoder = image::codecs::gif::GifEncoder::new(file);
+            encoder
+                .set_repeat(image::codecs::gif::Repeat::Infinite)
+                .unwrap();
+            for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
+                let frame = image::RgbaImage::from_pixel(6, 6, image::Rgba(color));
+                encoder
+                    .encode_frame(image::Frame::new(frame))
+                    .unwrap();
+            }
+        }
+        let decoded = decode_frames(&gif_path, 0.0, 0.0).unwrap();
+        assert_eq!(decoded.frames.len(), 2);
+        assert_eq!(decoded.delays.len(), 2);
+        assert!(decoded.delays.iter().all(|d| *d > 0.0));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,7 @@
 //! Themes, colors and background descriptions for the music player.
 //!
 //! This crate is UI-agnostic: it only describes colors and style values.
-//! Drawing happens in the `app`, `overlay` and `cat` crates.
+//! Drawing happens in the `app` and `overlay` crates.
 
 mod background;
 mod color;

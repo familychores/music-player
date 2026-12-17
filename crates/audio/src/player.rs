@@ -63,6 +63,39 @@ pub(crate) fn decode_file(path: &Path) -> Result<StaticSoundData, AudioError> {
     })
 }
 
+/// A fully decoded and effect-processed track, ready to be started on the
+/// audio thread. Produced by [`prepare_file`] on a background worker so the
+/// UI thread never decodes audio or renders effects.
+pub struct PreparedTrack {
+    /// Rendered audio data.
+    pub data: StaticSoundData,
+    /// Metadata of the original (unprocessed) track.
+    pub info: TrackInfo,
+    /// Tempo factor of `data` relative to the original track.
+    pub tempo: f32,
+    /// Effect settings rendered into `data`.
+    pub effects: Effects,
+}
+
+/// Decodes `path` and renders `fx` into it. Safe to call from a worker thread:
+/// nothing here touches the audio device or the UI.
+pub fn prepare_file(path: &Path, fx: &Effects) -> Result<PreparedTrack, AudioError> {
+    let fx = fx.clone().sanitized();
+    let data = decode_file(path)?;
+    let info = TrackInfo {
+        path: path.to_path_buf(),
+        duration_secs: data.duration().as_secs_f64(),
+        sample_rate: data.sample_rate,
+    };
+    let rendered = render_effects(&data, &fx)?;
+    Ok(PreparedTrack {
+        data: rendered,
+        info,
+        tempo: fx.tempo(),
+        effects: fx,
+    })
+}
+
 /// Music player. Never panics because of missing audio hardware: if no output
 /// device can be opened, [`Player::error`] reports the problem and playback
 /// calls return [`AudioError::NoOutput`].
@@ -129,21 +162,35 @@ impl Player {
     }
 
     /// Loads, decodes (and renders the active effects) and starts playing a
-    /// local file from the beginning.
+    /// local file from the beginning. Blocking: for UI code use
+    /// [`prepare_file`] on a worker thread followed by [`Player::play_prepared`].
     pub fn play_file(&mut self, path: &Path) -> Result<TrackInfo, AudioError> {
-        let data = decode_file(path)?;
-        let info = TrackInfo {
-            path: path.to_path_buf(),
-            duration_secs: data.duration().as_secs_f64(),
-            sample_rate: data.sample_rate,
-        };
-        let rendered = render_effects(&data, &self.effects)?;
-        self.play_data(rendered)?;
+        let prepared = prepare_file(path, &self.effects)?;
+        self.play_prepared(&prepared, None, true)?;
+        Ok(prepared.info)
+    }
+
+    /// Starts an already prepared track (optionally at `position`, possibly
+    /// paused). This is cheap: no decoding or effect rendering happens here.
+    pub fn play_prepared(
+        &mut self,
+        prepared: &PreparedTrack,
+        position: Option<f64>,
+        playing: bool,
+    ) -> Result<(), AudioError> {
+        self.play_data(prepared.data.clone())?;
         // Display time stays in original-track time; `duration` excludes tails.
-        self.duration = info.duration_secs;
-        self.tempo = self.effects.tempo();
-        self.current_path = Some(path.to_path_buf());
-        Ok(info)
+        self.duration = prepared.info.duration_secs;
+        self.tempo = prepared.tempo;
+        self.effects = prepared.effects.clone();
+        self.current_path = Some(prepared.info.path.clone());
+        if let Some(position) = position {
+            self.seek_to(position);
+        }
+        if !playing {
+            self.pause();
+        }
+        Ok(())
     }
 
     /// The effect settings currently in use.

@@ -1,4 +1,4 @@
-//! Theme description, built-in themes and TOML (de)serialization.
+//! Theme description, built-in minimalist themes and TOML (de)serialization.
 
 use serde::{Deserialize, Serialize};
 
@@ -45,7 +45,7 @@ pub struct Theme {
     pub widget_hover: Rgba,
     /// Borders and separators.
     pub border: Rgba,
-    /// Selected item / lyric highlight background.
+    /// Selected item highlight background.
     pub selection: Rgba,
     /// Unfilled part of progress bars.
     pub progress_track: Rgba,
@@ -59,58 +59,63 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        BuiltinTheme::Night.theme()
+        BuiltinTheme::Cosmos.theme()
     }
 }
 
-/// Names of the themes that are built into the binary (drawn purely by code).
+/// Built-in minimalist themes (drawn purely by code).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BuiltinTheme {
-    Console,
-    WindowsXp,
-    MyLittlePony,
-    Night,
-    Space,
-    Cherry,
-    MinimalLight,
+    Cosmos,
+    Aurora,
+    Sakura,
+    Ocean,
+    Sunset,
+    Neon,
+    Pearl,
 }
 
 impl BuiltinTheme {
     pub const ALL: [BuiltinTheme; 7] = [
-        BuiltinTheme::Console,
-        BuiltinTheme::WindowsXp,
-        BuiltinTheme::MyLittlePony,
-        BuiltinTheme::Night,
-        BuiltinTheme::Space,
-        BuiltinTheme::Cherry,
-        BuiltinTheme::MinimalLight,
+        BuiltinTheme::Cosmos,
+        BuiltinTheme::Aurora,
+        BuiltinTheme::Sakura,
+        BuiltinTheme::Ocean,
+        BuiltinTheme::Sunset,
+        BuiltinTheme::Neon,
+        BuiltinTheme::Pearl,
     ];
 
-    /// Display name.
+    /// Display name (Russian UI).
     pub fn label(self) -> &'static str {
         match self {
-            Self::Console => "Console",
-            Self::WindowsXp => "Windows XP",
-            Self::MyLittlePony => "My Little Pony",
-            Self::Night => "Night",
-            Self::Space => "Space",
-            Self::Cherry => "Cherry",
-            Self::MinimalLight => "Minimal Light",
+            Self::Cosmos => "Космос",
+            Self::Aurora => "Аврора",
+            Self::Sakura => "Сакура",
+            Self::Ocean => "Океан",
+            Self::Sunset => "Закат",
+            Self::Neon => "Неон",
+            Self::Pearl => "Жемчуг",
         }
     }
 
     /// Stable identifier used in configs.
     pub fn id(self) -> &'static str {
         match self {
-            Self::Console => "console",
-            Self::WindowsXp => "windows-xp",
-            Self::MyLittlePony => "my-little-pony",
-            Self::Night => "night",
-            Self::Space => "space",
-            Self::Cherry => "cherry",
-            Self::MinimalLight => "minimal-light",
+            Self::Cosmos => "cosmos",
+            Self::Aurora => "aurora",
+            Self::Sakura => "sakura",
+            Self::Ocean => "ocean",
+            Self::Sunset => "sunset",
+            Self::Neon => "neon",
+            Self::Pearl => "pearl",
         }
+    }
+
+    /// Whether the theme has a light background (affects procedural details).
+    pub fn is_light(self) -> bool {
+        matches!(self, Self::Pearl)
     }
 
     /// Builds the theme.
@@ -118,160 +123,160 @@ impl BuiltinTheme {
     pub fn theme(self) -> Theme {
         let c = Rgba::rgb;
         match self {
-            Self::Console => Theme {
-                name: "Console".into(),
-                window_bg: c(0x05, 0x08, 0x05),
-                window_bg_alt: c(0x0A, 0x14, 0x0A),
-                panel_bg: c(0x0C, 0x12, 0x0C),
-                text: c(0x33, 0xFF, 0x66),
-                text_muted: c(0x1F, 0x9E, 0x44),
-                accent: c(0x33, 0xFF, 0x66),
-                on_accent: c(0x04, 0x14, 0x0A),
-                widget_bg: c(0x12, 0x20, 0x12),
-                widget_hover: c(0x1A, 0x33, 0x20),
-                border: c(0x1F, 0x7A, 0x3A),
-                selection: c(0x33, 0xFF, 0x66),
-                progress_track: c(0x16, 0x30, 0x1C),
-                radius: 2.0,
+            Self::Cosmos => Theme {
+                name: "Космос".into(),
+                window_bg: c(0x07, 0x05, 0x10),
+                window_bg_alt: c(0x1B, 0x0B, 0x3A),
+                panel_bg: c(0x14, 0x0D, 0x2B),
+                text: c(0xF0, 0xEB, 0xFF),
+                text_muted: c(0xA7, 0x9B, 0xC9),
+                accent: c(0xC0, 0x84, 0xFC),
+                on_accent: c(0x16, 0x08, 0x26),
+                widget_bg: c(0x1E, 0x14, 0x40),
+                widget_hover: c(0x2B, 0x1D, 0x58),
+                border: c(0x3B, 0x2A, 0x6B),
+                selection: c(0x7C, 0x3A, 0xED),
+                progress_track: c(0x24, 0x1A, 0x45),
+                radius: 18.0,
                 opacity: 0.96,
                 overlay: OverlayEffects {
                     glow: true,
-                    blur: false,
+                    blur: true,
                     neon: true,
-                    pixel_frame: true,
+                    pixel_frame: false,
                 },
             },
-            Self::WindowsXp => Theme {
-                name: "Windows XP".into(),
-                window_bg: c(0x3A, 0x8B, 0xEA),
-                window_bg_alt: c(0x24, 0x5E, 0xDB),
-                panel_bg: c(0xEC, 0xE9, 0xD8),
-                text: c(0x1A, 0x1A, 0x1A),
-                text_muted: c(0x5A, 0x5A, 0x5A),
-                accent: c(0x3C, 0x9B, 0x1F),
-                on_accent: c(0xFF, 0xFF, 0xFF),
-                widget_bg: c(0xFF, 0xFF, 0xFF),
-                widget_hover: c(0xD6, 0xE8, 0xFF),
-                border: c(0x0B, 0x3D, 0xA8),
-                selection: c(0xFF, 0xB0, 0x00),
-                progress_track: c(0xC9, 0xC2, 0xB0),
-                radius: 6.0,
-                opacity: 1.0,
+            Self::Aurora => Theme {
+                name: "Аврора".into(),
+                window_bg: c(0x04, 0x12, 0x1A),
+                window_bg_alt: c(0x0B, 0x2B, 0x2E),
+                panel_bg: c(0x0A, 0x1F, 0x26),
+                text: c(0xE6, 0xFF, 0xF8),
+                text_muted: c(0x8F, 0xBD, 0xB5),
+                accent: c(0x4D, 0xFF, 0xC3),
+                on_accent: c(0x03, 0x20, 0x19),
+                widget_bg: c(0x0F, 0x2C, 0x33),
+                widget_hover: c(0x15, 0x40, 0x4A),
+                border: c(0x1E, 0x5A, 0x5C),
+                selection: c(0x1F, 0xA8, 0x8A),
+                progress_track: c(0x11, 0x30, 0x38),
+                radius: 18.0,
+                opacity: 0.96,
                 overlay: OverlayEffects {
-                    glow: false,
-                    blur: false,
+                    glow: true,
+                    blur: true,
                     neon: false,
                     pixel_frame: false,
                 },
             },
-            Self::MyLittlePony => Theme {
-                name: "My Little Pony".into(),
-                window_bg: c(0xFF, 0xB6, 0xD9),
-                window_bg_alt: c(0xC9, 0xA7, 0xFF),
-                panel_bg: c(0xFF, 0xF0, 0xF7),
-                text: c(0x5B, 0x2A, 0x6B),
-                text_muted: c(0x9B, 0x6B, 0xA8),
-                accent: c(0xFF, 0x6F, 0xAE),
-                on_accent: c(0xFF, 0xFF, 0xFF),
-                widget_bg: c(0xFF, 0xE3, 0xF1),
-                widget_hover: c(0xFF, 0xFF, 0xFF),
-                border: c(0xF4, 0x8F, 0xC4),
-                selection: c(0xB3, 0x88, 0xEB),
-                progress_track: c(0xF6, 0xC9, 0xE0),
+            Self::Sakura => Theme {
+                name: "Сакура".into(),
+                window_bg: c(0x17, 0x0A, 0x16),
+                window_bg_alt: c(0x3A, 0x14, 0x30),
+                panel_bg: c(0x24, 0x12, 0x26),
+                text: c(0xFF, 0xEF, 0xF7),
+                text_muted: c(0xC7, 0x9B, 0xB8),
+                accent: c(0xFF, 0x8F, 0xBF),
+                on_accent: c(0x2A, 0x0A, 0x1A),
+                widget_bg: c(0x33, 0x1A, 0x33),
+                widget_hover: c(0x48, 0x25, 0x48),
+                border: c(0x5C, 0x2F, 0x54),
+                selection: c(0xB9, 0x4A, 0x82),
+                progress_track: c(0x33, 0x1A, 0x33),
+                radius: 18.0,
+                opacity: 0.96,
+                overlay: OverlayEffects {
+                    glow: true,
+                    blur: true,
+                    neon: false,
+                    pixel_frame: false,
+                },
+            },
+            Self::Ocean => Theme {
+                name: "Океан".into(),
+                window_bg: c(0x03, 0x11, 0x1F),
+                window_bg_alt: c(0x0A, 0x2A, 0x4A),
+                panel_bg: c(0x08, 0x1C, 0x33),
+                text: c(0xEA, 0xF5, 0xFF),
+                text_muted: c(0x8F, 0xB0, 0xCE),
+                accent: c(0x4D, 0xC3, 0xFF),
+                on_accent: c(0x04, 0x1A, 0x2B),
+                widget_bg: c(0x0D, 0x28, 0x42),
+                widget_hover: c(0x14, 0x3A, 0x5E),
+                border: c(0x1C, 0x4B, 0x75),
+                selection: c(0x1F, 0x7F, 0xBF),
+                progress_track: c(0x0D, 0x28, 0x42),
+                radius: 18.0,
+                opacity: 0.96,
+                overlay: OverlayEffects {
+                    glow: true,
+                    blur: true,
+                    neon: false,
+                    pixel_frame: false,
+                },
+            },
+            Self::Sunset => Theme {
+                name: "Закат".into(),
+                window_bg: c(0x18, 0x0A, 0x12),
+                window_bg_alt: c(0x3F, 0x16, 0x26),
+                panel_bg: c(0x26, 0x10, 0x1E),
+                text: c(0xFF, 0xF0, 0xE8),
+                text_muted: c(0xCF, 0xA0, 0x91),
+                accent: c(0xFF, 0x9A, 0x62),
+                on_accent: c(0x2B, 0x0F, 0x08),
+                widget_bg: c(0x36, 0x17, 0x2A),
+                widget_hover: c(0x4C, 0x20, 0x38),
+                border: c(0x63, 0x30, 0x4A),
+                selection: c(0xC7, 0x54, 0x3A),
+                progress_track: c(0x36, 0x17, 0x2A),
+                radius: 18.0,
+                opacity: 0.96,
+                overlay: OverlayEffects {
+                    glow: true,
+                    blur: true,
+                    neon: false,
+                    pixel_frame: false,
+                },
+            },
+            Self::Neon => Theme {
+                name: "Неон".into(),
+                window_bg: c(0x06, 0x06, 0x0F),
+                window_bg_alt: c(0x12, 0x10, 0x2B),
+                panel_bg: c(0x0E, 0x0C, 0x22),
+                text: c(0xF2, 0xF0, 0xFF),
+                text_muted: c(0x9C, 0x97, 0xC9),
+                accent: c(0x00, 0xE5, 0xFF),
+                on_accent: c(0x00, 0x1A, 0x1F),
+                widget_bg: c(0x17, 0x14, 0x33),
+                widget_hover: c(0x21, 0x1C, 0x49),
+                border: c(0x36, 0x30, 0x7A),
+                selection: c(0xFF, 0x3F, 0xD8),
+                progress_track: c(0x17, 0x14, 0x33),
                 radius: 16.0,
                 opacity: 0.97,
                 overlay: OverlayEffects {
                     glow: true,
                     blur: true,
-                    neon: false,
-                    pixel_frame: false,
-                },
-            },
-            Self::Night => Theme {
-                name: "Night".into(),
-                window_bg: c(0x0E, 0x10, 0x18),
-                window_bg_alt: c(0x17, 0x1B, 0x2B),
-                panel_bg: c(0x12, 0x14, 0x1F),
-                text: c(0xE8, 0xEA, 0xF6),
-                text_muted: c(0x8A, 0x90, 0xB8),
-                accent: c(0x7C, 0x8C, 0xFF),
-                on_accent: c(0x0B, 0x0D, 0x17),
-                widget_bg: c(0x1D, 0x21, 0x36),
-                widget_hover: c(0x2A, 0x30, 0x50),
-                border: c(0x2A, 0x30, 0x50),
-                selection: c(0xA5, 0xB0, 0xFF),
-                progress_track: c(0x1D, 0x21, 0x36),
-                radius: 10.0,
-                opacity: 0.98,
-                overlay: OverlayEffects {
-                    glow: true,
-                    blur: true,
-                    neon: false,
-                    pixel_frame: false,
-                },
-            },
-            Self::Space => Theme {
-                name: "Space".into(),
-                window_bg: c(0x06, 0x03, 0x0F),
-                window_bg_alt: c(0x1B, 0x0B, 0x3A),
-                panel_bg: c(0x12, 0x0A, 0x26),
-                text: c(0xEA, 0xE6, 0xFF),
-                text_muted: c(0x9A, 0x8F, 0xD0),
-                accent: c(0x4D, 0xE8, 0xFF),
-                on_accent: c(0x04, 0x12, 0x1A),
-                widget_bg: c(0x1E, 0x12, 0x40),
-                widget_hover: c(0x2C, 0x1B, 0x5C),
-                border: c(0x5A, 0x3F, 0xA0),
-                selection: c(0xFF, 0x5C, 0xE1),
-                progress_track: c(0x1E, 0x12, 0x40),
-                radius: 12.0,
-                opacity: 0.97,
-                overlay: OverlayEffects {
-                    glow: true,
-                    blur: true,
                     neon: true,
                     pixel_frame: false,
                 },
             },
-            Self::Cherry => Theme {
-                name: "Cherry".into(),
-                window_bg: c(0x1A, 0x0A, 0x0F),
-                window_bg_alt: c(0x33, 0x10, 0x1C),
-                panel_bg: c(0x22, 0x10, 0x1A),
-                text: c(0xFF, 0xE9, 0xEE),
-                text_muted: c(0xC9, 0x8A, 0x9C),
-                accent: c(0xFF, 0x4D, 0x6D),
-                on_accent: c(0x2A, 0x08, 0x10),
-                widget_bg: c(0x35, 0x17, 0x23),
-                widget_hover: c(0x4A, 0x1F, 0x30),
-                border: c(0x7A, 0x2A, 0x44),
-                selection: c(0xFF, 0x8F, 0xA3),
-                progress_track: c(0x35, 0x17, 0x23),
-                radius: 14.0,
-                opacity: 0.97,
-                overlay: OverlayEffects {
-                    glow: true,
-                    blur: false,
-                    neon: true,
-                    pixel_frame: false,
-                },
-            },
-            Self::MinimalLight => Theme {
-                name: "Minimal Light".into(),
-                window_bg: c(0xFA, 0xFA, 0xFA),
-                window_bg_alt: c(0xF0, 0xF1, 0xF5),
-                panel_bg: c(0xFF, 0xFF, 0xFF),
-                text: c(0x1A, 0x1A, 0x1A),
-                text_muted: c(0x6B, 0x72, 0x80),
-                accent: c(0x25, 0x63, 0xEB),
+            Self::Pearl => Theme {
+                name: "Жемчуг".into(),
+                window_bg: c(0xF5, 0xF3, 0xFB),
+                window_bg_alt: c(0xE6, 0xE1, 0xF4),
+                panel_bg: c(0xFD, 0xFC, 0xFF),
+                text: c(0x22, 0x1C, 0x33),
+                text_muted: c(0x6F, 0x68, 0x87),
+                accent: c(0x6C, 0x4D, 0xFF),
                 on_accent: c(0xFF, 0xFF, 0xFF),
-                widget_bg: c(0xFF, 0xFF, 0xFF),
-                widget_hover: c(0xEE, 0xF2, 0xFF),
-                border: c(0xD1, 0xD5, 0xDB),
-                selection: c(0xBF, 0xDB, 0xFE),
-                progress_track: c(0xE5, 0xE7, 0xEB),
-                radius: 6.0,
-                opacity: 1.0,
+                widget_bg: c(0xF1, 0xEE, 0xFA),
+                widget_hover: c(0xE4, 0xDE, 0xFA),
+                border: c(0xD5, 0xCD, 0xEB),
+                selection: c(0xCF, 0xC2, 0xFF),
+                progress_track: c(0xDD, 0xD5, 0xF0),
+                radius: 18.0,
+                opacity: 0.97,
                 overlay: OverlayEffects {
                     glow: false,
                     blur: true,
@@ -290,7 +295,7 @@ impl Theme {
         self.radius = if self.radius.is_finite() { self.radius.clamp(0.0, 24.0) } else { 8.0 };
         self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.3, 1.0) } else { 1.0 };
         if self.name.trim().is_empty() {
-            self.name = "Custom".into();
+            self.name = "Своя тема".into();
         }
         self
     }
@@ -344,5 +349,10 @@ mod tests {
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), BuiltinTheme::ALL.len());
+    }
+
+    #[test]
+    fn default_theme_is_cosmos() {
+        assert_eq!(Theme::default(), BuiltinTheme::Cosmos.theme());
     }
 }

@@ -1,6 +1,8 @@
-//! "Темы" tab: 7 built-in procedural themes, TOML theme editor, background editor.
+//! "Темы" tab: minimalist built-in themes, background editor (incl. GIF/JPEG/PNG) and TOML theme editor.
 
-use egui::{vec2, CornerRadius, Frame, RichText, ScrollArea, Sense, Stroke, TextEdit, Ui};
+use egui::{
+    pos2, vec2, Mesh, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
+};
 use mp_theme::{Background, BuiltinTheme, Rgba, Theme};
 
 use crate::app::MusicPlayerApp;
@@ -16,18 +18,18 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
         .show(ui, |ui| {
             ui.add_space(2.0);
             ui.label(
-                RichText::new("Темы")
-                    .size(20.0)
+                RichText::new("Темы и фон")
+                    .size(24.0)
                     .strong()
                     .color(c32(theme.text)),
             );
             ui.label(
                 RichText::new(
-                    "Все 7 встроенных тем нарисованы кодом (без картинок). Можно применить свою тему из TOML и выбрать фон окна.",
+                    "Минималистичные встроенные темы рисуются кодом. Фоном может быть тема, градиент, свечение или ваша картинка PNG / JPEG / GIF (анимированный GIF тоже работает).",
                 )
                 .color(c32(theme.text_muted)),
             );
-            ui.add_space(10.0);
+            ui.add_space(12.0);
 
             builtin_grid(app, ui, &theme);
             ui.add_space(12.0);
@@ -48,32 +50,53 @@ fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             } else {
                 c32a(theme.border, 0.8)
             };
-            let inner = Frame::new()
-                .fill(c32a(palette.window_bg, 0.95))
-                .stroke(Stroke::new(if active { 2.0_f32 } else { 1.0_f32 }, border_color))
-                .corner_radius(10.0)
+            let inner = egui::Frame::new()
+                .fill(c32a(palette.window_bg, 0.92))
+                .stroke(Stroke::new(
+                    if active { 2.0_f32 } else { 1.0_f32 },
+                    border_color,
+                ))
+                .corner_radius(16.0)
                 .inner_margin(10.0)
                 .show(ui, |ui| {
-                    ui.set_width(172.0);
-                    ui.set_min_height(74.0);
-                    ui.horizontal(|ui| {
-                        let swatches = [
-                            palette.window_bg,
-                            palette.panel_bg,
-                            palette.accent,
-                            palette.text,
-                            palette.text_muted,
-                        ];
-                        for (i, color) in swatches.into_iter().enumerate() {
-                            let (rect, _) =
-                                ui.allocate_exact_size(vec2(28.0, 16.0), Sense::hover());
-                            ui.painter().rect_filled(
-                                rect,
-                                CornerRadius::same(if i == 0 { 4 } else { 1 }),
-                                c32(color),
-                            );
-                        }
-                    });
+                    ui.set_width(158.0);
+                    let (preview, _) = ui.allocate_exact_size(vec2(158.0, 70.0), Sense::hover());
+                    let painter = ui.painter();
+                    // Mini preview of the theme: gradient background, glowing accent orb and glass card.
+                    let mut mesh = Mesh::default();
+                    mesh.colored_vertex(preview.left_top(), c32(palette.window_bg));
+                    mesh.colored_vertex(preview.right_top(), c32(palette.window_bg_alt));
+                    mesh.colored_vertex(preview.left_bottom(), c32(palette.window_bg));
+                    mesh.colored_vertex(preview.right_bottom(), c32(palette.window_bg_alt));
+                    mesh.add_triangle(0, 1, 2);
+                    mesh.add_triangle(1, 3, 2);
+                    painter.add(Shape::mesh(mesh));
+                    painter.rect_filled(
+                        preview.shrink2(vec2(20.0, 14.0)),
+                        8.0,
+                        c32a(palette.panel_bg, 0.78),
+                    );
+                    painter.rect_stroke(
+                        preview.shrink2(vec2(20.0, 14.0)),
+                        8.0,
+                        Stroke::new(1.0_f32, c32a(palette.border, 0.8)),
+                        egui::StrokeKind::Inside,
+                    );
+                    let orb = preview.center();
+                    painter.circle_filled(orb, 15.0, c32a(palette.accent, 0.22));
+                    painter.circle_filled(orb, 9.0, c32(palette.accent));
+                    painter.circle_filled(orb, 3.0, c32(palette.on_accent));
+                    // Swatch dots.
+                    for (i, color) in [palette.text, palette.text_muted, palette.selection]
+                        .into_iter()
+                        .enumerate()
+                    {
+                        painter.circle_filled(
+                            pos2(preview.left() + 12.0 + i as f32 * 11.0, preview.bottom() - 10.0),
+                            3.0,
+                            c32(color),
+                        );
+                    }
                     ui.add_space(6.0);
                     ui.label(
                         RichText::new(builtin.label())
@@ -94,7 +117,7 @@ fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             if response.hovered() {
                 ui.painter().rect_stroke(
                     inner.response.rect.expand(1.0),
-                    11.0,
+                    17.0,
                     Stroke::new(1.5_f32, c32a(palette.accent, 0.8)),
                     egui::StrokeKind::Outside,
                 );
@@ -102,7 +125,7 @@ fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             if response.clicked() {
                 chosen = Some(builtin);
             }
-            ui.add_space(4.0);
+            ui.add_space(6.0);
         }
     });
     if let Some(builtin) = chosen {
@@ -120,9 +143,10 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
         ui.add_space(6.0);
 
         let mut kind = BgKind::of(&app.background);
+        let mut open_picker = false;
         egui::ComboBox::from_id_salt("bg-kind")
             .selected_text(kind.label())
-            .width(260.0)
+            .width(300.0)
             .show_ui(ui, |ui| {
                 for option in BgKind::ALL {
                     if ui
@@ -130,6 +154,9 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                         .changed()
                     {
                         app.background = option.default_for(theme);
+                        if option == BgKind::Image {
+                            open_picker = true;
+                        }
                     }
                 }
             });
@@ -138,9 +165,11 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
         match &mut app.background {
             Background::ThemeDefault => {
                 ui.label(
-                    RichText::new("Используется градиент из цветов выбранной темы.")
-                        .small()
-                        .color(c32(theme.text_muted)),
+                    RichText::new(
+                        "Космический градиент из цветов выбранной темы: мягкое свечение акцента и звёзды.",
+                    )
+                    .small()
+                    .color(c32(theme.text_muted)),
                 );
             }
             Background::Solid { color } => {
@@ -172,7 +201,7 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                         .fixed_decimals(0),
                 );
                 ui.label(
-                    RichText::new("Процедурное размытие: мягкие светящиеся пятна акцентного цвета.")
+                    RichText::new("Процедурное свечение: мягкие пятна акцентного цвета.")
                         .small()
                         .color(c32(theme.text_muted)),
                 );
@@ -181,27 +210,41 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 ui.horizontal(|ui| {
                     ui.label("Файл:");
                     let mut text = path.display().to_string();
-                    let width = (ui.available_width() - 8.0).max(120.0);
+                    let width = (ui.available_width() - 128.0).max(120.0);
                     let resp = ui.add(
                         TextEdit::singleline(&mut text)
                             .desired_width(width)
-                            .hint_text("/путь/к/картинке.png или .jpg"),
+                            .hint_text("/путь/к/фоновой_картинке.jpg, .png или .gif"),
                     );
                     if resp.changed() {
                         *path = std::path::PathBuf::from(text.trim());
+                    }
+                    if ui.button("Выбрать файл…").clicked() {
+                        open_picker = true;
                     }
                 });
                 ui.add(egui::Slider::new(dim, 0.0..=1.0).text("Затемнение"));
                 ui.add(egui::Slider::new(blur, 0.0..=1.0).text("Размытие"));
                 ui.label(
-                    RichText::new("Поддерживаются PNG и JPEG. Картинка масштабируется по принципу cover.")
-                        .small()
-                        .color(c32(theme.text_muted)),
+                    RichText::new(
+                        "PNG, JPEG и GIF (анимированный GIF крутится сам). Картинка масштабируется по принципу cover и декодируется в фоновом потоке. Можно просто перетащить файл в окно.",
+                    )
+                    .small()
+                    .color(c32(theme.text_muted)),
                 );
-                if let Some(error) = &app.bg_renderer.error {
+                if app
+                    .bg_renderer
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| !e.is_empty())
+                {
+                    let error = app.bg_renderer.error.clone().unwrap_or_default();
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
             }
+        }
+        if open_picker {
+            app.pick_background();
         }
     });
 }
@@ -239,9 +282,9 @@ fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
         ui.add(
             TextEdit::multiline(&mut app.theme_toml)
                 .code_editor()
-                .desired_rows(9)
+                .desired_rows(8)
                 .desired_width(f32::INFINITY)
-                .hint_text("name = \"My theme\"\nwindow_bg = \"#101420\"\n..."),
+                .hint_text("name = \"Моя тема\"\nwindow_bg = \"#0A0716\"\n..."),
         );
         ui.add_space(8.0);
         ui.horizontal(|ui| {
@@ -251,7 +294,9 @@ fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                         app.theme_toml = text;
                         app.notify("Тема экспортирована в TOML");
                     }
-                    Err(error) => app.notify_error(format!("Не удалось экспортировать тему: {error}")),
+                    Err(error) => {
+                        app.notify_error(format!("Не удалось экспортировать тему: {error}"));
+                    }
                 }
             }
             if primary_button(ui, "Применить TOML", theme).clicked() {

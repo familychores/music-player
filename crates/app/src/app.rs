@@ -7,75 +7,52 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eframe::CreationContext;
-use egui::{Align, Align2, Context, Frame, Id, Layout, Margin, RichText, Stroke};
+use egui::{Align2, Color32, Context, Frame, Id, Margin, RichText, Stroke};
 use mp_audio::{Effects, Player, Queue, TrackInfo};
-use mp_cat::CatAnimator;
-use mp_overlay::{LyricView, OverlayAction, OverlayConfig, OverlayModel, OverlayShared};
-use mp_search::{Credentials, SearchResult, Source, YtDlp};
-use mp_lyrics::{parse_lrc, Lyrics, RemoteLyrics, TrackQuery};
+use mp_overlay::{OverlayAction, OverlayConfig, OverlayModel, OverlayShared};
 use mp_theme::{Background, BuiltinTheme, Theme};
 
 use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
+use crate::cover::{self, CoverArt, ThumbCache};
+use crate::image_picker::{ImagePick, ImagePicker};
 use crate::settings::{self, Settings};
 use crate::theme_ext::{self, c32, c32a};
-use crate::ui;
-use crate::workers::{self, BpmMsg, DownloadMsg, LyricsMsg, SearchMsg};
+use crate::ui::{self, Icon};
+use crate::workers::{self, PrepareMsg};
 
 /// Tabs of the main window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tab {
     Player,
-    Queue,
-    Lyrics,
     Effects,
     Themes,
-    Cat,
-    Search,
     Settings,
 }
 
 impl Tab {
-    pub(crate) const ALL: [Tab; 8] = [
-        Tab::Player,
-        Tab::Queue,
-        Tab::Lyrics,
-        Tab::Effects,
-        Tab::Themes,
-        Tab::Cat,
-        Tab::Search,
-        Tab::Settings,
-    ];
+    pub(crate) const ALL: [Tab; 4] = [Tab::Player, Tab::Effects, Tab::Themes, Tab::Settings];
 
     pub(crate) fn label(self) -> &'static str {
         match self {
             Self::Player => "Плеер",
-            Self::Queue => "Очередь",
-            Self::Lyrics => "Текст",
             Self::Effects => "Эффекты",
             Self::Themes => "Темы",
-            Self::Cat => "Кот",
-            Self::Search => "Поиск",
             Self::Settings => "Настройки",
+        }
+    }
+
+    pub(crate) fn icon(self) -> Icon {
+        match self {
+            Self::Player => Icon::Home,
+            Self::Effects => Icon::Sliders,
+            Self::Themes => Icon::Palette,
+            Self::Settings => Icon::Gear,
         }
     }
 }
 
-/// State of the "Поиск" tab (online search and download).
-pub(crate) struct SearchState {
-    pub(crate) ytdlp_available: bool,
-    pub(crate) source: Source,
-    pub(crate) query: String,
-    pub(crate) results: Vec<SearchResult>,
-    pub(crate) loading: bool,
-    pub(crate) downloading: Option<String>,
-    pub(crate) error: Option<String>,
-    pub(crate) credentials: Credentials,
-    ytdlp: Option<YtDlp>,
-    generation: u64,
-}
-
-/// Track metadata shown in the UI (from file name, search result or LRC tags).
+/// Track metadata shown in the UI (from the file name or an online result).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackMeta {
     pub title: String,
@@ -111,29 +88,21 @@ impl TrackMeta {
     }
 }
 
-/// Lyrics currently shown in the lyrics tab.
-pub(crate) enum LyricsKind {
-    Synced(Lyrics),
-    Plain(Vec<String>),
+/// What the in-flight preparation worker is for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum PrepKind {
+    /// A newly selected track (old playback has been stopped).
+    #[default]
+    NewTrack,
+    /// Re-rendering the loaded track after an effect or device change.
+    ReRender,
 }
 
-#[derive(Default)]
-pub(crate) struct LyricsState {
-    pub(crate) path: Option<PathBuf>,
-    pub(crate) kind: Option<LyricsKind>,
-    pub(crate) loading: bool,
-    pub(crate) status: Option<String>,
-    pub(crate) source: Option<String>,
-}
-
-impl LyricsState {
-    fn reset(&mut self, path: Option<PathBuf>) {
-        self.path = path;
-        self.kind = None;
-        self.loading = false;
-        self.status = None;
-        self.source = None;
-    }
+/// What the image picker is choosing an image for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ImageTarget {
+    Cover,
+    Background,
 }
 
 /// Toast message shown at the bottom right.
@@ -160,53 +129,56 @@ pub struct MusicPlayerApp {
     pub(crate) browser: FileBrowser,
     pub(crate) show_browser: bool,
     pub(crate) notice: Option<Notice>,
-    pub(crate) lyrics: LyricsState,
-    lyrics_tx: Sender<LyricsMsg>,
-    lyrics_rx: Receiver<LyricsMsg>,
-    pub(crate) last_lyric_line: Option<usize>,
     pub(crate) devices: Vec<String>,
     pub(crate) fx_draft: Effects,
-    pub(crate) cat_animator: CatAnimator,
-    pub(crate) bpm: Option<f32>,
-    pub(crate) bpm_analyzing: bool,
-    bpm_tx: Sender<BpmMsg>,
-    bpm_rx: Receiver<BpmMsg>,
     pub(crate) overlay_config: OverlayConfig,
     overlay_shared: Arc<OverlayShared>,
     overlay_tx: Sender<OverlayAction>,
     overlay_rx: Receiver<OverlayAction>,
-    pub(crate) search: SearchState,
-    search_tx: Sender<SearchMsg>,
-    search_rx: Receiver<SearchMsg>,
-    download_tx: Sender<DownloadMsg>,
-    download_rx: Receiver<DownloadMsg>,
     settings_device: Option<String>,
     settings_state: Option<Settings>,
     settings_dirty: bool,
     settings_changed_at: Instant,
+    pub(crate) covers: HashMap<String, PathBuf>,
+    pub(crate) durations: HashMap<PathBuf, f64>,
+    pub(crate) cover_art: CoverArt,
+    pub(crate) thumbs: ThumbCache,
+    image_picker: ImagePicker,
+    image_target: Option<ImageTarget>,
+    // --- background playback preparation ---
+    prep_tx: Sender<PrepareMsg>,
+    prep_rx: Receiver<PrepareMsg>,
+    prep_generation: u64,
+    pub(crate) preparing: bool,
+    prep_kind: PrepKind,
+    pending_path: Option<PathBuf>,
+    pending_position: Option<f64>,
+    pending_playing: bool,
+    pending_effects: Effects,
+    pub(crate) repeat: bool,
+    // --- vinyl animation ---
+    pub(crate) vinyl_angle: f32,
+    pub(crate) vinyl_velocity: f32,
 }
 
 impl MusicPlayerApp {
     pub fn new(cc: &CreationContext<'_>) -> Self {
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
-        let (lyrics_tx, lyrics_rx) = mpsc::channel();
-        let (bpm_tx, bpm_rx) = mpsc::channel();
+        let (prep_tx, prep_rx) = mpsc::channel();
         let (overlay_tx, overlay_rx) = mpsc::channel();
-        let (search_tx, search_rx) = mpsc::channel();
-        let (download_tx, download_rx) = mpsc::channel();
         let (loaded, settings_error) = Settings::load();
         let mut player = Player::new(loaded.device.as_deref());
         player.set_volume(loaded.volume);
         player.set_muted(loaded.muted);
-        let _ = player.set_effects(loaded.effects.clone());
         let devices = mp_audio::output_devices();
+
         let theme = settings::theme_from_id(&loaded.theme_id, loaded.custom_theme.as_deref());
         let theme_id = if loaded.theme_id == "custom" && loaded.custom_theme.is_some() {
             "custom".to_string()
         } else if BuiltinTheme::ALL.iter().any(|b| b.id() == loaded.theme_id) {
             loaded.theme_id.clone()
         } else {
-            BuiltinTheme::Night.id().to_string()
+            BuiltinTheme::Cosmos.id().to_string()
         };
         let theme_toml = if loaded.theme_toml.is_empty() {
             theme.to_toml().unwrap_or_default()
@@ -214,38 +186,18 @@ impl MusicPlayerApp {
             loaded.theme_toml.clone()
         };
         let background = loaded.background.clone();
-        let fx_draft = player.effects().clone();
+        let fx_draft = loaded.effects.clone().sanitized();
         let overlay_config = OverlayConfig {
             visible: loaded.overlay_visible,
             click_through: loaded.overlay_click_through,
             position: loaded.overlay_position,
             opacity: loaded.overlay_opacity,
-            show_lyrics: loaded.overlay_show_lyrics,
         };
         let overlay_shared = OverlayShared::new(
             theme.clone(),
             overlay_config.clone(),
             OverlayModel::default(),
         );
-        let ytdlp = YtDlp::discover();
-        let search = SearchState {
-            ytdlp_available: ytdlp.is_some(),
-            source: Source::YouTubeMusic,
-            query: String::new(),
-            results: Vec::new(),
-            loading: false,
-            downloading: None,
-            error: None,
-            credentials: Credentials {
-                spotify_client_id: loaded.spotify_client_id.clone(),
-                spotify_client_secret: loaded.spotify_client_secret.clone(),
-                spotify_access_token: loaded.spotify_access_token.clone(),
-                yandex_token: loaded.yandex_token.clone(),
-                yandex_client_id: loaded.yandex_client_id.clone(),
-            },
-            ytdlp,
-            generation: 0,
-        };
         let mut app = Self {
             player,
             queue: Queue::new(),
@@ -262,30 +214,34 @@ impl MusicPlayerApp {
             browser: FileBrowser::default(),
             show_browser: false,
             notice: None,
-            lyrics: LyricsState::default(),
-            lyrics_tx,
-            lyrics_rx,
-            last_lyric_line: None,
             devices,
-            fx_draft,
-            cat_animator: CatAnimator::new(),
-            bpm: None,
-            bpm_analyzing: false,
-            bpm_tx,
-            bpm_rx,
+            fx_draft: fx_draft.clone(),
             overlay_config,
             overlay_shared,
             overlay_tx,
             overlay_rx,
-            search,
-            search_tx,
-            search_rx,
-            download_tx,
-            download_rx,
             settings_device: loaded.device.clone(),
             settings_state: None,
             settings_dirty: false,
             settings_changed_at: Instant::now(),
+            covers: loaded.covers.clone(),
+            durations: HashMap::new(),
+            cover_art: CoverArt::default(),
+            thumbs: ThumbCache::default(),
+            image_picker: ImagePicker::default(),
+            image_target: None,
+            prep_tx,
+            prep_rx,
+            prep_generation: 0,
+            preparing: false,
+            prep_kind: PrepKind::NewTrack,
+            pending_path: None,
+            pending_position: None,
+            pending_playing: false,
+            pending_effects: fx_draft,
+            repeat: loaded.repeat,
+            vinyl_angle: 0.0,
+            vinyl_velocity: 0.0,
         };
         for path in &loaded.queue {
             if path.is_file() {
@@ -309,9 +265,86 @@ impl MusicPlayerApp {
         app
     }
 
+    // ------------------------------------------------------------------
+    // UI-level playback state (covers the short preparation window)
+    // ------------------------------------------------------------------
+
+    /// Whether playback is desired right now (also true while preparing).
+    pub(crate) fn is_playing(&self) -> bool {
+        if self.preparing {
+            self.pending_playing
+        } else {
+            self.player.is_playing()
+        }
+    }
+
+    /// Whether a track is loaded or being prepared.
+    pub(crate) fn has_track(&self) -> bool {
+        self.player.has_track() || self.preparing
+    }
+
+    /// Path of the current track (including one being prepared).
+    pub(crate) fn current_track(&self) -> Option<PathBuf> {
+        if self.preparing {
+            self.pending_path.clone()
+        } else {
+            self.player.current_path().map(Path::to_path_buf)
+        }
+    }
+
+    /// Position shown in the UI (keeps the requested start position while a
+    /// new track is prepared, and follows the old audio during a re-render).
+    pub(crate) fn display_position(&self) -> f64 {
+        if self.preparing {
+            if self.prep_kind == PrepKind::NewTrack {
+                self.pending_position.unwrap_or(0.0)
+            } else if self.player.has_track() {
+                self.player.position()
+            } else {
+                self.pending_position.unwrap_or(0.0)
+            }
+        } else {
+            self.player.position()
+        }
+    }
+
+    /// Duration shown in the UI (known duration of the loaded or selected
+    /// track, or 0 while unknown).
+    pub(crate) fn display_duration(&self) -> f64 {
+        if self.preparing && self.prep_kind == PrepKind::NewTrack {
+            return self.track_info.as_ref().map(|i| i.duration_secs).unwrap_or(0.0);
+        }
+        if self.player.duration() > 0.0 {
+            return self.player.duration();
+        }
+        if let Some(duration) = self.track_info.as_ref().map(|i| i.duration_secs) {
+            if duration > 0.0 {
+                return duration;
+            }
+        }
+        self.display_track()
+            .and_then(|path| self.durations.get(&path).copied())
+            .unwrap_or(0.0)
+    }
+
+    /// Track whose metadata and cover should be shown in the UI: the loaded
+    /// (or loading) track, or the highlighted playlist entry when idle.
+    pub(crate) fn display_track(&self) -> Option<PathBuf> {
+        self.current_track()
+            .or_else(|| self.queue.current().cloned())
+    }
+
+    /// Cover image path for any track (manual cover, then folder art).
+    pub(crate) fn cover_for_track(&self, track: &Path) -> Option<PathBuf> {
+        cover::resolve_track_cover(track, &self.covers)
+    }
+
+    // ------------------------------------------------------------------
+    // Settings
+    // ------------------------------------------------------------------
+
     /// Builds a persistable snapshot of the current app state.
     fn collect_settings(&self) -> Settings {
-        let credentials = &self.search.credentials;
         Settings {
             theme_id: self.theme_id.clone(),
             custom_theme: if self.theme_id == "custom" {
@@ -324,19 +357,15 @@ impl MusicPlayerApp {
             volume: self.player.volume(),
             muted: self.player.is_muted(),
             device: self.settings_device.clone(),
-            effects: self.player.effects().clone(),
+            effects: self.fx_draft.clone().sanitized(),
+            repeat: self.repeat,
             queue: self.queue.tracks().to_vec(),
             last_track: self.queue.current().cloned(),
+            covers: self.covers.clone(),
             overlay_visible: self.overlay_config.visible,
             overlay_click_through: self.overlay_config.click_through,
             overlay_position: self.overlay_config.position,
             overlay_opacity: self.overlay_config.opacity,
-            overlay_show_lyrics: self.overlay_config.show_lyrics,
-            spotify_client_id: credentials.spotify_client_id.clone(),
-            spotify_client_secret: credentials.spotify_client_secret.clone(),
-            spotify_access_token: credentials.spotify_access_token.clone(),
-            yandex_token: credentials.yandex_token.clone(),
-            yandex_client_id: credentials.yandex_client_id.clone(),
         }
     }
 
@@ -361,16 +390,23 @@ impl MusicPlayerApp {
     pub(crate) fn reset_settings(&mut self) {
         let defaults = Settings::default();
         self.theme_id = defaults.theme_id.clone();
-        self.theme = BuiltinTheme::Night.theme();
+        self.theme = BuiltinTheme::Cosmos.theme();
         self.theme_toml = self.theme.to_toml().unwrap_or_default();
         self.background = defaults.background.clone();
         self.player.set_volume(defaults.volume);
         self.player.set_muted(defaults.muted);
-        self.fx_draft = defaults.effects.clone();
-        let _ = self.player.set_effects(defaults.effects.clone());
-        self.change_device(defaults.device.clone());
+        self.covers.clear();
+        self.thumbs.clear();
+        self.cover_art = CoverArt::default();
+        self.repeat = defaults.repeat;
         self.overlay_config = OverlayConfig::default();
-        self.search.credentials = Credentials::default();
+        self.fx_draft = defaults.effects.clone();
+        if self.preparing || self.player.has_track() {
+            self.update_effects(defaults.effects);
+        } else {
+            self.pending_effects = defaults.effects;
+        }
+        self.change_device(defaults.device.clone());
         self.notify("Настройки сброшены к значениям по умолчанию");
     }
 
@@ -379,26 +415,29 @@ impl MusicPlayerApp {
         if self.settings_device == device {
             return;
         }
-        let current = self.player.current_path().map(Path::to_path_buf);
-        let was_playing = self.player.is_playing();
-        let position = self.player.position();
+        let current = self.current_track();
+        let was_playing = self.is_playing();
+        let position = if self.preparing {
+            self.pending_position
+        } else {
+            Some(self.player.position())
+        };
+        let kind = if self.preparing {
+            self.prep_kind
+        } else {
+            PrepKind::ReRender
+        };
         self.settings_device = device.clone();
+        if self.preparing {
+            self.player.stop();
+        }
         self.player.reopen(device.as_deref());
         if let Some(error) = self.player.error().map(str::to_string) {
             self.notify_error(format!("Аудиовыход: {error}"));
             return;
         }
         if let Some(path) = current {
-            match self.player.play_file(&path) {
-                Ok(info) => {
-                    self.track_info = Some(info);
-                    self.player.seek_to(position);
-                    if !was_playing {
-                        self.player.pause();
-                    }
-                }
-                Err(error) => self.notify_error(error.to_string()),
-            }
+            self.start_prepare(kind, path, position, was_playing);
         }
         self.notify(match device {
             Some(name) => format!("Аудиовыход: {name}"),
@@ -427,6 +466,10 @@ impl MusicPlayerApp {
         }
     }
 
+    // ------------------------------------------------------------------
+    // Notifications & modals
+    // ------------------------------------------------------------------
+
     pub(crate) fn notify(&mut self, text: impl Into<String>) {
         self.notice = Some(Notice {
             text: text.into(),
@@ -446,38 +489,148 @@ impl MusicPlayerApp {
     /// Opens the file browser near the current track (or in the home folder).
     pub(crate) fn open_browser(&mut self) {
         let dir = self
-            .player
-            .current_path()
-            .and_then(|p| p.parent())
-            .map(Path::to_path_buf);
+            .current_track()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
         self.browser.open_in(dir);
         self.show_browser = true;
     }
 
-    /// Starts playback of a local file and puts it into the queue.
-    pub(crate) fn play_path(&mut self, path: &Path) {
-        match self.player.play_file(path) {
-            Ok(info) => {
-                let idx = self.queue.push(path.to_path_buf());
-                self.queue.select(idx);
-                self.meta = self
-                    .metas
-                    .get(path)
-                    .cloned()
-                    .unwrap_or_else(|| TrackMeta::from_path(path));
-                self.track_info = Some(info);
-                self.last_lyric_line = None;
-                self.request_lyrics(path);
-                self.start_bpm_analysis(path);
-            }
-            Err(error) => {
-                self.notify_error(error.to_string());
-                self.player.stop();
-                self.track_info = None;
-                self.bpm = None;
-                self.bpm_analyzing = false;
+    /// Opens the image picker for the current track's cover.
+    pub(crate) fn pick_cover(&mut self) {
+        if !self.has_track() {
+            self.notify("Сначала включите трек, затем выберите для него обложку");
+            return;
+        }
+        let dir = self
+            .current_track()
+            .and_then(|p| p.parent().map(Path::to_path_buf));
+        self.image_target = Some(ImageTarget::Cover);
+        self.image_picker.open_in("Выбрать обложку трека", dir);
+    }
+
+    /// Opens the image picker for the window background.
+    pub(crate) fn pick_background(&mut self) {
+        let dir = match &self.background {
+            Background::Image { path, .. } => path.parent().map(Path::to_path_buf),
+            _ => None,
+        };
+        let dir = dir.filter(|p| p.is_dir());
+        self.image_target = Some(ImageTarget::Background);
+        self.image_picker.open_in("Выбрать фон окна (PNG / JPEG / GIF)", dir);
+    }
+
+    fn image_picker_window(&mut self, ctx: &Context) {
+        let Some(pick) = self.image_picker.show(ctx) else {
+            return;
+        };
+        let target = self.image_target.take();
+        if let ImagePick::Choose(path) = pick {
+            match target {
+                Some(ImageTarget::Cover) => self.set_cover_path(path),
+                Some(ImageTarget::Background) => {
+                    self.set_background_image(path);
+                    self.notify("Фон окна обновлён");
+                }
+                None => {}
             }
         }
+    }
+
+    /// Sets the background to an image or animated GIF.
+    pub(crate) fn set_background_image(&mut self, path: PathBuf) {
+        self.background = Background::Image {
+            path,
+            dim: 0.30,
+            blur: 0.0,
+        };
+    }
+
+    /// Assigns a cover image to the current track (validates the file header).
+    pub(crate) fn set_cover_path(&mut self, path: PathBuf) {
+        if image::image_dimensions(&path).is_err() {
+            self.notify_error(format!(
+                "Не удалось прочитать изображение {} (нужен PNG, JPEG или GIF)",
+                path.display()
+            ));
+            return;
+        }
+        let Some(track) = self.current_track() else {
+            self.notify("Сначала включите трек, затем выберите для него обложку");
+            return;
+        };
+        self.covers.insert(track.to_string_lossy().into_owned(), path.clone());
+        self.cover_art = CoverArt::default();
+        self.notify("Обложка трека установлена");
+    }
+
+    /// Removes the manual cover of the current track (folder art still works).
+    pub(crate) fn clear_current_cover(&mut self) {
+        let Some(track) = self.current_track() else { return };
+        let key = track.to_string_lossy().into_owned();
+        if self.covers.remove(&key).is_some() {
+            self.cover_art = CoverArt::default();
+            self.notify("Ручная обложка убрана");
+        } else {
+            self.notify("У этого трека нет ручной обложки");
+        }
+    }
+
+    fn browser_window(&mut self, ctx: &Context) {
+        if !self.show_browser {
+            return;
+        }
+        let mut open = self.show_browser;
+        let action = self.browser.show(ctx, &mut open);
+        self.show_browser = open;
+        match action {
+            Some(BrowserAction::Play(path)) => {
+                self.show_browser = false;
+                self.play_path(&path);
+            }
+            Some(BrowserAction::Add(files)) => self.add_files(files),
+            None => {}
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Playback pipeline (all decoding / rendering happens on workers)
+    // ------------------------------------------------------------------
+
+    fn start_prepare(
+        &mut self,
+        kind: PrepKind,
+        path: PathBuf,
+        position: Option<f64>,
+        playing: bool,
+    ) {
+        self.prep_generation = self.prep_generation.wrapping_add(1);
+        self.preparing = true;
+        self.prep_kind = kind;
+        self.pending_path = Some(path.clone());
+        self.pending_position = position;
+        self.pending_playing = playing;
+        self.pending_effects = self.fx_draft.clone().sanitized();
+        workers::spawn_prepare(
+            self.prep_tx.clone(),
+            self.prep_generation,
+            path,
+            self.pending_effects.clone(),
+        );
+    }
+
+    /// Starts playback of a local file and puts it into the queue. Returns
+    /// immediately: decoding and effect rendering run in a worker thread.
+    pub(crate) fn play_path(&mut self, path: &Path) {
+        let idx = self.queue.push(path.to_path_buf());
+        self.queue.select(idx);
+        self.meta = self
+            .metas
+            .get(path)
+            .cloned()
+            .unwrap_or_else(|| TrackMeta::from_path(path));
+        self.track_info = None;
+        self.player.stop();
+        self.start_prepare(PrepKind::NewTrack, path.to_path_buf(), None, true);
     }
 
     /// Plays the queue item at `index`.
@@ -487,7 +640,28 @@ impl MusicPlayerApp {
         }
     }
 
+    /// Seeks to an absolute position in seconds. During a background
+    /// re-render the target position is remembered for the new audio.
+    pub(crate) fn seek_to(&mut self, secs: f64) {
+        let secs = secs.max(0.0);
+        if self.preparing {
+            self.pending_position = Some(secs);
+            if self.player.has_track() {
+                self.player.seek_to(secs);
+            }
+        } else {
+            self.player.seek_to(secs);
+        }
+    }
+
     pub(crate) fn toggle_play(&mut self) {
+        if self.preparing {
+            if self.player.has_track() {
+                self.player.toggle_pause();
+            }
+            self.pending_playing = !self.pending_playing;
+            return;
+        }
         if self.player.has_track() {
             self.player.toggle_pause();
         } else if !self.queue.is_empty() {
@@ -515,7 +689,7 @@ impl MusicPlayerApp {
     }
 
     pub(crate) fn prev(&mut self) {
-        if self.player.position() > 3.0 {
+        if !self.preparing && self.player.position() > 3.0 {
             self.player.seek_to(0.0);
             return;
         }
@@ -529,13 +703,14 @@ impl MusicPlayerApp {
     }
 
     pub(crate) fn stop_playback(&mut self) {
+        self.prep_generation = self.prep_generation.wrapping_add(1);
+        self.preparing = false;
+        self.pending_path = None;
+        self.pending_position = None;
+        self.pending_playing = false;
         self.player.stop();
         self.track_info = None;
         self.meta = TrackMeta::default();
-        self.lyrics.reset(None);
-        self.last_lyric_line = None;
-        self.bpm = None;
-        self.bpm_analyzing = false;
     }
 
     pub(crate) fn add_files(&mut self, files: Vec<PathBuf>) {
@@ -548,12 +723,9 @@ impl MusicPlayerApp {
         }
         let added = self.queue.len() - before;
         if added == 0 {
-            self.notify("Эти файлы уже есть в очереди");
+            self.notify("Эти файлы уже есть в плейлисте");
         } else {
-            self.notify(format!("Добавлено в очередь: {added}"));
-            if self.tab == Tab::Player {
-                self.tab = Tab::Queue;
-            }
+            self.notify(format!("Добавлено в плейлист: {added}"));
         }
     }
 
@@ -561,7 +733,9 @@ impl MusicPlayerApp {
         let removed = self.queue.tracks().get(index).cloned();
         let Some(removed) = removed else { return };
         self.queue.remove(index);
-        if self.player.current_path() == Some(removed.as_path()) {
+        let is_current = self.pending_path.as_deref() == Some(removed.as_path())
+            || self.player.current_path() == Some(removed.as_path());
+        if is_current {
             self.stop_playback();
         }
     }
@@ -571,22 +745,99 @@ impl MusicPlayerApp {
         self.stop_playback();
     }
 
-    /// Replaces the current effects and re-renders the loaded track on the fly.
+    /// Shuffles the playlist, keeping the current track selected.
+    pub(crate) fn shuffle_queue(&mut self) {
+        self.queue.shuffle();
+        self.notify("Плейлист перемешан");
+    }
+
+    /// Replaces the intended effects. If a track is loaded (or loading), the
+    /// track is re-rendered on a worker thread keeping position and pause state.
     pub(crate) fn update_effects(&mut self, fx: Effects) {
         let fx = fx.sanitized();
         self.fx_draft = fx.clone();
-        if fx == *self.player.effects() {
+        let target = if self.preparing {
+            self.pending_path.clone()
+        } else {
+            self.player.current_path().map(Path::to_path_buf)
+        };
+        let Some(path) = target else {
+            self.pending_effects = fx;
+            return;
+        };
+        if self.preparing {
+            if self.pending_effects == fx {
+                return;
+            }
+        } else if *self.player.effects() == fx {
             return;
         }
-        if let Err(error) = self.player.set_effects(fx) {
-            self.notify_error(error.to_string());
-        }
+        let position = if self.preparing {
+            self.pending_position
+        } else {
+            Some(self.player.position())
+        };
+        let playing = if self.preparing {
+            self.pending_playing
+        } else {
+            self.player.is_playing()
+        };
+        let kind = if self.preparing {
+            self.prep_kind
+        } else {
+            PrepKind::ReRender
+        };
+        self.start_prepare(kind, path, position, playing);
     }
 
-    fn start_bpm_analysis(&mut self, path: &Path) {
-        self.bpm = None;
-        self.bpm_analyzing = true;
-        workers::spawn_bpm_estimate(self.bpm_tx.clone(), path.to_path_buf());
+    fn poll_workers(&mut self) {
+        while let Ok(msg) = self.prep_rx.try_recv() {
+            if msg.generation != self.prep_generation {
+                continue;
+            }
+            self.preparing = false;
+            let kind = self.prep_kind;
+            match msg.result {
+                Ok(prepared) => {
+                    let position = self.pending_position.take();
+                    let playing = self.pending_playing;
+                    match self.player.play_prepared(&prepared, position, playing) {
+                        Ok(()) => {
+                            self.meta = self
+                                .metas
+                                .get(&prepared.info.path)
+                                .cloned()
+                                .unwrap_or_else(|| TrackMeta::from_path(&prepared.info.path));
+                            self.pending_path = Some(prepared.info.path.clone());
+                            self.durations
+                                .insert(prepared.info.path.clone(), prepared.info.duration_secs);
+                            self.track_info = Some(prepared.info);
+                        }
+                        Err(error) => {
+                            self.notify_error(error.to_string());
+                            self.pending_path = None;
+                            self.pending_playing = false;
+                            self.player.stop();
+                            self.track_info = None;
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.notify_error(error);
+                    if kind == PrepKind::NewTrack {
+                        self.pending_path = None;
+                        self.pending_playing = false;
+                        self.player.stop();
+                        self.track_info = None;
+                    } else {
+                        // Re-render failed: roll the draft back so the effects
+                        // tab does not retry the same failing render forever.
+                        self.fx_draft = self.player.effects().clone();
+                        self.pending_effects = self.fx_draft.clone();
+                    }
+                }
+            }
+        }
     }
 
     fn poll_overlay(&mut self) {
@@ -610,242 +861,28 @@ impl MusicPlayerApp {
     fn sync_overlay(&mut self, ctx: &Context) {
         self.overlay_shared.set_theme(self.theme.clone());
         self.overlay_shared.set_config(self.overlay_config.clone());
-        let position = self.player.position();
-        let lyric = if self.overlay_config.show_lyrics {
-            match &self.lyrics.kind {
-                Some(LyricsKind::Synced(lyrics)) => lyrics.line_at(position).map(|index| LyricView {
-                    text: lyrics.lines[index].text.clone(),
-                    fill: lyrics.line_progress(index, position),
-                }),
-                _ => None,
-            }
-        } else {
-            None
-        };
         let model = OverlayModel {
             title: self.meta.title.clone(),
             artist: self.meta.artist.clone(),
-            position,
+            position: self.player.position(),
             duration: self.player.duration(),
-            playing: self.player.is_playing(),
+            playing: self.is_playing(),
             has_track: self.player.has_track(),
             volume: self.player.volume(),
             muted: self.player.is_muted(),
-            lyric,
         };
         self.overlay_shared.set_model(model);
         mp_overlay::show(ctx, &self.overlay_shared, &self.overlay_tx);
     }
 
-    /// Starts an online search in a worker thread.
-    pub(crate) fn start_search(&mut self) {
-        if self.search.loading {
-            return;
-        }
-        let query = self.search.query.trim().to_string();
-        if query.is_empty() {
-            self.search.error = Some("Введите поисковый запрос".to_string());
-            return;
-        }
-        if self.search.ytdlp.is_none() {
-            self.search.ytdlp = YtDlp::discover();
-            self.search.ytdlp_available = self.search.ytdlp.is_some();
-        }
-        self.search.generation = self.search.generation.wrapping_add(1);
-        self.search.loading = true;
-        self.search.error = None;
-        self.search.results.clear();
-        workers::spawn_search(
-            self.search_tx.clone(),
-            self.search.generation,
-            self.search.ytdlp.clone(),
-            self.search.source,
-            query,
-            self.search.credentials.clone(),
-        );
-    }
-
-    /// Downloads a search result with yt-dlp into the XDG cache and plays it.
-    pub(crate) fn start_download(&mut self, result: &SearchResult) {
-        if self.search.downloading.is_some() {
-            return;
-        }
-        let Some(ytdlp) = self.search.ytdlp.clone() else {
-            let message = "yt-dlp не найден в PATH — скачивание недоступно".to_string();
-            self.search.error = Some(message.clone());
-            self.notify_error(message);
-            return;
-        };
-        self.search.error = None;
-        self.search.downloading = Some(result.url.clone());
-        let out_dir = download_cache_dir();
-        workers::spawn_download(
-            self.download_tx.clone(),
-            ytdlp,
-            result.url.clone(),
-            out_dir,
-        );
-    }
-
-    fn poll_workers(&mut self) {
-        while let Ok(msg) = self.search_rx.try_recv() {
-            if msg.generation != self.search.generation {
-                continue;
-            }
-            self.search.loading = false;
-            match msg.result {
-                Ok(results) => {
-                    self.search.error = None;
-                    self.search.results = results;
-                }
-                Err(error) => {
-                    self.search.results.clear();
-                    self.search.error = Some(error);
-                }
-            }
-        }
-        while let Ok(msg) = self.download_rx.try_recv() {
-            if self.search.downloading.as_deref() != Some(msg.url.as_str()) {
-                continue;
-            }
-            self.search.downloading = None;
-            match msg.result {
-                Ok(path) => {
-                    self.metas
-                        .entry(path.clone())
-                        .or_insert_with(|| TrackMeta::from_path(&path));
-                    self.notify(format!("Скачано: {}", path.display()));
-                    self.play_path(&path);
-                    self.tab = Tab::Player;
-                }
-                Err(error) => {
-                    self.search.error = Some(error.clone());
-                    self.notify_error(error);
-                }
-            }
-        }
-        while let Ok(msg) = self.bpm_rx.try_recv() {
-            if self.player.current_path() == Some(msg.path.as_path()) {
-                self.bpm = msg.bpm;
-                self.bpm_analyzing = false;
-            }
-        }
-        while let Ok(msg) = self.lyrics_rx.try_recv() {
-            if self.lyrics.path.as_deref() != Some(msg.path.as_path()) {
-                continue;
-            }
-            self.lyrics.loading = false;
-            match msg.result {
-                Ok(Some(remote)) => self.apply_remote_lyrics(remote),
-                Ok(None) => {
-                    self.lyrics.kind = None;
-                    self.lyrics.source = None;
-                    self.lyrics.status = Some("Текст не найден на LRCLIB".to_string());
-                }
-                Err(error) => {
-                    self.lyrics.kind = None;
-                    self.lyrics.source = None;
-                    self.lyrics.status = Some(format!("Не удалось загрузить текст: {error}"));
-                }
-            }
-        }
-    }
-
-    fn apply_remote_lyrics(&mut self, remote: RemoteLyrics) {
-        if let Some(synced) = &remote.synced {
-            let parsed = parse_lrc(synced);
-            if !parsed.is_empty() {
-                self.lyrics.kind = Some(LyricsKind::Synced(parsed));
-                self.lyrics.source = Some("LRCLIB · синхронный".to_string());
-                self.lyrics.status = None;
-                self.last_lyric_line = None;
-                return;
-            }
-        }
-        if let Some(plain) = &remote.plain {
-            let lines: Vec<String> = plain
-                .lines()
-                .map(|l| l.trim_end().to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            if !lines.is_empty() {
-                self.lyrics.kind = Some(LyricsKind::Plain(lines));
-                self.lyrics.source = Some("LRCLIB · текст".to_string());
-                self.lyrics.status = None;
-                return;
-            }
-        }
-        self.lyrics.kind = None;
-        self.lyrics.source = None;
-        self.lyrics.status = Some(if remote.instrumental {
-            "Инструментальная композиция (LRCLIB)".to_string()
-        } else {
-            "Текст не найден на LRCLIB".to_string()
-        });
-    }
-
-    /// Looks for a local `.lrc` next to the track, otherwise asks LRCLIB.
-    fn request_lyrics(&mut self, path: &Path) {
-        self.lyrics.reset(Some(path.to_path_buf()));
-        self.last_lyric_line = None;
-
-        for ext in ["lrc", "LRC"] {
-            let candidate = path.with_extension(ext);
-            if candidate.is_file() {
-                if let Ok(text) = std::fs::read_to_string(&candidate) {
-                    let parsed = parse_lrc(&text);
-                    if !parsed.is_empty() {
-                        self.lyrics.kind = Some(LyricsKind::Synced(parsed));
-                        self.lyrics.source = Some("локальный .lrc".to_string());
-                        self.lyrics.loading = false;
-                        return;
-                    }
-                }
-            }
-        }
-        self.fetch_remote_lyrics(path);
-    }
-
-    /// Refreshes lyrics from LRCLIB (button in the lyrics tab).
-    pub(crate) fn refresh_lyrics(&mut self) {
-        let Some(path) = self.lyrics.path.clone() else { return };
-        self.lyrics.kind = None;
-        self.lyrics.status = None;
-        self.lyrics.source = None;
-        self.last_lyric_line = None;
-        self.fetch_remote_lyrics(&path);
-    }
-
-    fn fetch_remote_lyrics(&mut self, path: &Path) {
-        let meta = self
-            .metas
-            .get(path)
-            .cloned()
-            .unwrap_or_else(|| TrackMeta::from_path(path));
-        let title = if self.meta.title.is_empty() {
-            meta.title.clone()
-        } else {
-            self.meta.title.clone()
-        };
-        let artist = if self.meta.artist.is_empty() {
-            meta.artist.clone()
-        } else {
-            self.meta.artist.clone()
-        };
-        let duration = self.track_info.as_ref().map(|i| i.duration_secs);
-        let query = TrackQuery {
-            title: title.clone(),
-            artist,
-            album: self.meta.album.clone(),
-            duration_secs: duration,
-        };
-        self.lyrics.loading = true;
-        self.lyrics.status = Some("Поиск текста на LRCLIB…".to_string());
-        workers::spawn_lyrics_fetch(self.lyrics_tx.clone(), path.to_path_buf(), query);
-    }
-
     fn poll_playback(&mut self) {
-        if self.player.has_track() && self.player.track_ended() {
+        if !self.preparing && self.player.has_track() && self.player.track_ended() {
+            if self.repeat {
+                if let Some(path) = self.current_track() {
+                    self.play_path(&path);
+                }
+                return;
+            }
             let wrap = self.queue.len() > 1;
             if !self.advance(wrap) {
                 // End of a one-track queue.
@@ -880,7 +917,7 @@ impl MusicPlayerApp {
         if prev {
             self.prev();
         }
-        if self.player.has_track() {
+        if self.player.has_track() && !self.preparing {
             if left {
                 self.player.seek_by(-5.0);
             }
@@ -890,155 +927,103 @@ impl MusicPlayerApp {
         }
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let theme = self.theme.clone();
-        ui.horizontal(|ui| {
-            ui.add_space(2.0);
-            ui.label(RichText::new("Music Player").strong().size(17.0).color(c32(theme.accent)));
-            ui.add_space(14.0);
-            for tab in Tab::ALL {
-                if ui.selectable_label(self.tab == tab, tab.label()).clicked() {
-                    self.tab = tab;
-                }
-            }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.label(
-                    RichText::new(format!("Тема: {}", theme.name))
-                        .small()
-                        .color(c32(theme.text_muted)),
-                );
-                let overlay_on = self.overlay_config.visible;
-                let overlay_label = if overlay_on {
-                    "Оверлей: вкл"
-                } else {
-                    "Оверлей: выкл"
-                };
-                if ui
-                    .selectable_label(overlay_on, overlay_label)
-                    .on_hover_text(
-                        "Отдельное прозрачное окно поверх всех окон. Перетаскивается за заголовок, перерисовывается раз в секунду.",
-                    )
-                    .clicked()
-                {
-                    self.overlay_config.visible = !overlay_on;
-                }
-            });
+    /// Drops of audio files and images onto the window.
+    fn poll_dropped_files(&mut self, ctx: &Context) {
+        let dropped: Vec<PathBuf> = ctx.input(|i| {
+            i.raw
+                .dropped_files
+                .iter()
+                .filter_map(|f| f.path.clone())
+                .collect()
         });
-    }
-
-    fn transport_bar(&mut self, ui: &mut egui::Ui) {
-        let theme = self.theme.clone();
-        let position = self.player.position();
-        let duration = self.player.duration();
-        let has_track = self.player.has_track();
-        let title = if self.meta.title.is_empty() {
-            "Ничего не играет".to_string()
-        } else {
-            self.meta.title.clone()
-        };
-        let artist = if self.meta.artist.is_empty() {
-            String::new()
-        } else {
-            format!(" — {}", self.meta.artist)
-        };
-
-        // Row 1: title + time + seek bar.
-        ui.horizontal(|ui| {
-            let label = format!("{title}{artist}");
-            let max_w = (ui.available_width() * 0.34).clamp(140.0, 320.0);
-            ui.add_sized(
-                [max_w, 18.0],
-                egui::Label::new(
-                    RichText::new(label)
-                        .strong()
-                        .color(if has_track { c32(theme.text) } else { c32(theme.text_muted) }),
-                )
-                .truncate(),
-            );
-            let time = format!(
-                "{} / {}",
-                ui::format_time(position),
-                ui::format_time(duration)
-            );
-            ui.label(RichText::new(time).small().color(c32(theme.text_muted)));
-            if let Some(target) = ui::seek_bar(ui, position, duration, &theme) {
-                self.player.seek_to(target);
-            }
-        });
-
-        // Row 2: transport + volume + status.
-        ui.horizontal(|ui| {
-            let has_queue = !self.queue.is_empty();
-            if ui::icon_button(ui, ui::Icon::Prev, 32.0, &theme, false, has_queue).clicked() {
-                self.prev();
-            }
-            let playing = self.player.is_playing();
-            let main_icon = if playing { ui::Icon::Pause } else { ui::Icon::Play };
-            if ui::icon_button(ui, main_icon, 40.0, &theme, true, has_track || has_queue).clicked() {
-                self.toggle_play();
-            }
-            if ui::icon_button(ui, ui::Icon::Next, 32.0, &theme, false, has_queue).clicked() {
-                self.next();
-            }
-            if ui::icon_button(ui, ui::Icon::Stop, 32.0, &theme, false, has_track).clicked() {
-                self.stop_playback();
-            }
-
-            ui.add_space(10.0);
-            let muted = self.player.is_muted();
-            let mute_icon = if muted { ui::Icon::Mute } else { ui::Icon::Volume };
-            if ui::icon_button(ui, mute_icon, 30.0, &theme, false, true).clicked() {
-                self.player.toggle_mute();
-            }
-            let mut volume = self.player.volume();
-            ui.spacing_mut().slider_width = 110.0;
-            if ui
-                .add(egui::Slider::new(&mut volume, 0.0..=1.0).show_value(false))
-                .on_hover_text("Громкость")
-                .changed()
-            {
-                self.player.set_volume(volume);
-            }
-            ui.label(
-                RichText::new(format!("{:>3}%", (self.player.effective_volume() * 100.0).round() as u32))
-                    .small()
-                    .color(c32(theme.text_muted)),
-            );
-
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let fx = self.player.effects();
-                let fx_text = if fx.is_active() {
-                    "Эффекты: вкл"
-                } else {
-                    "Эффекты: выкл"
-                };
-                ui.label(RichText::new(fx_text).small().color(c32(theme.text_muted)));
-                if self.player.error().is_some() {
-                    ui.label(
-                        RichText::new("нет аудиовыхода")
-                            .small()
-                            .color(ui.visuals().error_fg_color),
-                    );
-                }
-            });
-        });
-    }
-
-    fn browser_window(&mut self, ctx: &Context) {
-        if !self.show_browser {
+        if dropped.is_empty() {
             return;
         }
-        let mut open = self.show_browser;
-        let action = self.browser.show(ctx, &mut open);
-        self.show_browser = open;
-        match action {
-            Some(BrowserAction::Play(path)) => {
-                self.show_browser = false;
-                self.play_path(&path);
+        let mut audio = Vec::new();
+        for path in dropped {
+            if mp_audio::is_supported_audio(&path) {
+                audio.push(path);
+            } else if path.is_dir() {
+                audio.extend(crate::browser::collect_audio_recursive(&path));
+            } else if cover::is_supported_image(&path) {
+                if self.tab == Tab::Themes || !self.has_track() {
+                    self.set_background_image(path);
+                    self.notify("Фон окна обновлён");
+                } else {
+                    self.set_cover_path(path);
+                }
             }
-            Some(BrowserAction::Add(files)) => self.add_files(files),
-            None => {}
         }
+        if !audio.is_empty() {
+            let first = audio.first().cloned();
+            let had_track = self.has_track();
+            self.add_files(audio);
+            if !had_track {
+                if let Some(path) = first {
+                    self.play_path(&path);
+                }
+            }
+        }
+    }
+
+    /// Smooth vinyl spin-up / spin-down animation.
+    fn animate_vinyl(&mut self, ctx: &Context) {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
+        let target = if self.is_playing() {
+            std::f32::consts::TAU / 1.8
+        } else {
+            0.0
+        };
+        let k = (dt * if target > self.vinyl_velocity { 3.2 } else { 2.0 }).min(1.0);
+        self.vinyl_velocity += (target - self.vinyl_velocity) * k;
+        if target == 0.0 && self.vinyl_velocity.abs() < 0.02 {
+            self.vinyl_velocity = 0.0;
+        }
+        self.vinyl_angle = (self.vinyl_angle + self.vinyl_velocity * dt) % std::f32::consts::TAU;
+    }
+
+    // ------------------------------------------------------------------
+    // Chrome: navigation rail, playlist, mini player, notifications
+    // ------------------------------------------------------------------
+
+    fn rail(&mut self, ui: &mut egui::Ui) {
+        let theme = self.theme.clone();
+        ui.vertical_centered(|ui| {
+            ui.add_space(4.0);
+            let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
+            ui.painter().circle_filled(rect.center(), 20.0, c32a(theme.accent, 0.18));
+            ui.painter().circle_stroke(
+                rect.center(),
+                19.5,
+                Stroke::new(1.0_f32, c32a(theme.accent, 0.55)),
+            );
+            ui::paint_icon(ui.painter(), rect.shrink(10.0), Icon::Music, c32(theme.accent));
+            ui.add_space(14.0);
+        });
+        for tab in Tab::ALL {
+            let resp = ui::rail_button(ui, tab.icon(), tab.label(), self.tab == tab, &theme);
+            if resp.clicked() {
+                self.tab = tab;
+            }
+            ui.add_space(4.0);
+        }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.add_space(4.0);
+            let resp = ui::rail_button(
+                ui,
+                Icon::Overlay,
+                "Оверлей",
+                self.overlay_config.visible,
+                &theme,
+            )
+            .on_hover_text(
+                "Отдельное прозрачное окно поверх всех окон: перетаскивается за заголовок, перерисовывается раз в секунду.",
+            );
+            if resp.clicked() {
+                self.overlay_config.visible = !self.overlay_config.visible;
+            }
+            ui.add_space(4.0);
+        });
     }
 
     fn notice_ui(&mut self, ctx: &Context) {
@@ -1054,27 +1039,27 @@ impl MusicPlayerApp {
         let theme = self.theme.clone();
         let (fill, stroke, text_color) = if is_error {
             (
-                egui::Color32::from_rgb(0x5C, 0x1A, 0x1A),
-                egui::Color32::from_rgb(0xFF, 0x6B, 0x6B),
-                egui::Color32::from_rgb(0xFF, 0xE4, 0xE4),
+                Color32::from_rgb(0x4A, 0x16, 0x22),
+                Color32::from_rgb(0xFF, 0x6B, 0x81),
+                Color32::from_rgb(0xFF, 0xE4, 0xE8),
             )
         } else {
             (
-                c32a(theme.panel_bg, 0.97),
+                c32(theme.panel_bg),
                 c32(theme.accent),
                 c32(theme.text),
             )
         };
         egui::Area::new(Id::new("notice"))
-            .anchor(Align2::RIGHT_BOTTOM, [-16.0, -96.0])
+            .anchor(Align2::RIGHT_BOTTOM, [-84.0, -102.0])
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
                 Frame::new()
                     .fill(fill)
                     .stroke(Stroke::new(1.0_f32, stroke))
-                    .corner_radius(8.0)
-                    .inner_margin(Margin::symmetric(12, 8))
+                    .corner_radius(12.0)
+                    .inner_margin(Margin::symmetric(14, 9))
                     .show(ui, |ui| {
                         ui.label(RichText::new(text).color(text_color));
                     });
@@ -1089,6 +1074,8 @@ impl eframe::App for MusicPlayerApp {
         self.poll_overlay();
         self.poll_playback();
         self.handle_shortcuts(ctx);
+        self.poll_dropped_files(ctx);
+        self.animate_vinyl(ctx);
 
         if self.applied_theme.as_ref() != Some(&self.theme) {
             theme_ext::apply_theme(ctx, &self.theme);
@@ -1098,51 +1085,52 @@ impl eframe::App for MusicPlayerApp {
         let screen = ctx.screen_rect();
         self.bg_renderer.paint(ctx, screen, &theme, &self.background);
 
-        egui::TopBottomPanel::top("top-bar")
-            .frame(
-                Frame::new()
-                    .fill(c32a(theme.window_bg_alt, 0.88))
-                    .inner_margin(Margin::symmetric(14, 8)),
-            )
-            .show(ctx, |ui| self.top_bar(ui));
+        let panel_frame = |alpha: f32| {
+            Frame::new()
+                .fill(crate::theme_ext::c32a(theme.panel_bg, alpha * theme.opacity))
+                .stroke(Stroke::new(1.0_f32, crate::theme_ext::c32a(theme.border, 0.45)))
+        };
 
-        egui::TopBottomPanel::bottom("transport")
-            .frame(
-                Frame::new()
-                    .fill(c32a(theme.panel_bg, 0.92))
-                    .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.7)))
-                    .inner_margin(Margin::symmetric(14, 8)),
-            )
-            .show(ctx, |ui| self.transport_bar(ui));
+        egui::SidePanel::right("rail")
+            .exact_width(66.0)
+            .resizable(false)
+            .frame(panel_frame(0.55).inner_margin(Margin::symmetric(7, 12)))
+            .show(ctx, |ui| self.rail(ui));
+
+        egui::SidePanel::left("playlist")
+            .exact_width(300.0)
+            .resizable(false)
+            .frame(panel_frame(0.62).inner_margin(Margin::same(0)))
+            .show(ctx, |ui| ui::player::playlist(self, ui));
+
+        egui::TopBottomPanel::bottom("mini-player")
+            .frame(panel_frame(0.78).inner_margin(Margin::symmetric(16, 8)))
+            .show(ctx, |ui| ui::player::mini_bar(self, ui));
 
         egui::CentralPanel::default()
             .frame(
                 Frame::new()
-                    .fill(egui::Color32::TRANSPARENT)
-                    .inner_margin(Margin::same(16)),
+                    .fill(Color32::TRANSPARENT)
+                    .inner_margin(Margin::symmetric(18, 14)),
             )
             .show(ctx, |ui| match self.tab {
                 Tab::Player => ui::player::show(self, ui),
-                Tab::Queue => ui::queue::show(self, ui),
-                Tab::Lyrics => ui::lyrics::show(self, ui),
                 Tab::Effects => ui::effects::show(self, ui),
                 Tab::Themes => ui::themes::show(self, ui),
-                Tab::Cat => ui::cat::show(self, ui),
-                Tab::Search => ui::search::show(self, ui),
                 Tab::Settings => ui::settings::show(self, ui),
             });
 
         self.browser_window(ctx);
+        self.image_picker_window(ctx);
         self.notice_ui(ctx);
         self.sync_overlay(ctx);
         self.autosave_settings();
 
-        let wait = if self.player.is_playing() {
-            Duration::from_millis(50)
+        if self.is_playing() || self.vinyl_velocity.abs() > 0.01 {
+            ctx.request_repaint();
         } else {
-            Duration::from_millis(250)
-        };
-        ctx.request_repaint_after(wait);
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -1150,13 +1138,6 @@ impl eframe::App for MusicPlayerApp {
         snapshot.sanitize();
         let _ = snapshot.save();
     }
-}
-
-/// Directory where yt-dlp downloads are cached (`$XDG_CACHE_HOME/music-player/downloads`).
-fn download_cache_dir() -> PathBuf {
-    directories::ProjectDirs::from("io", "MusicPlayer", "music-player")
-        .map(|dirs| dirs.cache_dir().join("downloads"))
-        .unwrap_or_else(|| std::env::temp_dir().join("music-player-downloads"))
 }
 
 #[cfg(test)]
@@ -1173,5 +1154,13 @@ mod tests {
         assert_eq!(m.title, "just a title");
         let m = TrackMeta::from_path(Path::new("/music/ - weird.ogg"));
         assert_eq!(m.title, "- weird");
+    }
+
+    #[test]
+    fn tabs_expose_unique_labels() {
+        let mut labels: Vec<&str> = Tab::ALL.iter().map(|t| t.label()).collect();
+        labels.sort_unstable();
+        labels.dedup();
+        assert_eq!(labels.len(), Tab::ALL.len());
     }
 }

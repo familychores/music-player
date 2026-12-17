@@ -3,7 +3,7 @@ name = "music-player"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Minimal music player for Linux with themes, effects, lyrics, online search and an overlay"
+description = "Minimal music player for Linux with themes, effects, backgrounds and an overlay"
 
 [[bin]]
 name = "music-player"
@@ -17,9 +17,6 @@ toml.workspace = true
 
 mp-theme = { path = "../theme" }
 mp-audio = { path = "../audio" }
-mp-lyrics = { path = "../lyrics" }
-mp-cat = { path = "../cat" }
 mp-overlay = { path = "../overlay" }
-mp-search = { path = "../search" }
 image.workspace = true
 directories.workspace = true
