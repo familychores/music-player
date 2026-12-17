@@ -223,7 +223,9 @@ pub fn draw_transport_icon(painter: &Painter, rect: Rect, icon: TransportIcon, c
 
 fn tint(c: Rgba, opacity: f32) -> Color32 {
     let [r, g, b, a] = c.to_f32();
-    let alpha = (a * opacity.clamp(0.0, 1.0) * 255.0).round().clamp(0.0, 255.0) as u8;
+    let alpha = (a * opacity.clamp(0.0, 1.0) * 255.0)
+        .round()
+        .clamp(0.0, 255.0) as u8;
     Color32::from_rgba_unmultiplied(
         (r * 255.0).round() as u8,
         (g * 255.0).round() as u8,
@@ -254,9 +256,16 @@ fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32) {
     if theme.overlay.blur {
         // Frosted glass approximation: lighter sheen on the top half and a
         // soft inner vignette instead of a real backdrop blur.
-        let top = Rect::from_min_max(card.min, pos2(card.max.x, card.min.y + card.height() * 0.45));
+        let top = Rect::from_min_max(
+            card.min,
+            pos2(card.max.x, card.min.y + card.height() * 0.45),
+        );
         painter.rect_filled(top, radius, tint(theme.window_bg_alt, opacity * 0.35));
-        painter.rect_filled(card.shrink(1.0), radius - 1.0, tint(theme.panel_bg, opacity * 0.35));
+        painter.rect_filled(
+            card.shrink(1.0),
+            radius - 1.0,
+            tint(theme.panel_bg, opacity * 0.35),
+        );
     }
 
     if theme.overlay.neon {
@@ -289,17 +298,49 @@ fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32) {
         for i in 0..3 {
             let off = i as f32 * px;
             // top-left
-            painter.rect_filled(Rect::from_min_size(pos2(c.min.x + off, c.min.y), vec2(px, px)), 0.0, color);
-            painter.rect_filled(Rect::from_min_size(pos2(c.min.x, c.min.y + off), vec2(px, px)), 0.0, color);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.min.x + off, c.min.y), vec2(px, px)),
+                0.0,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.min.x, c.min.y + off), vec2(px, px)),
+                0.0,
+                color,
+            );
             // top-right
-            painter.rect_filled(Rect::from_min_size(pos2(c.max.x - off - px, c.min.y), vec2(px, px)), 0.0, color);
-            painter.rect_filled(Rect::from_min_size(pos2(c.max.x - px, c.min.y + off), vec2(px, px)), 0.0, color);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.max.x - off - px, c.min.y), vec2(px, px)),
+                0.0,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.max.x - px, c.min.y + off), vec2(px, px)),
+                0.0,
+                color,
+            );
             // bottom-left
-            painter.rect_filled(Rect::from_min_size(pos2(c.min.x + off, c.max.y - px), vec2(px, px)), 0.0, color);
-            painter.rect_filled(Rect::from_min_size(pos2(c.min.x, c.max.y - off - px), vec2(px, px)), 0.0, color);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.min.x + off, c.max.y - px), vec2(px, px)),
+                0.0,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.min.x, c.max.y - off - px), vec2(px, px)),
+                0.0,
+                color,
+            );
             // bottom-right
-            painter.rect_filled(Rect::from_min_size(pos2(c.max.x - off - px, c.max.y - px), vec2(px, px)), 0.0, color);
-            painter.rect_filled(Rect::from_min_size(pos2(c.max.x - px, c.max.y - off - px), vec2(px, px)), 0.0, color);
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.max.x - off - px, c.max.y - px), vec2(px, px)),
+                0.0,
+                color,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(c.max.x - px, c.max.y - off - px), vec2(px, px)),
+                0.0,
+                color,
+            );
         }
     }
 }
@@ -312,11 +353,7 @@ fn format_time(secs: f64) -> String {
 
 /// Draws the overlay window if `visible`; must be called from the main update.
 pub fn show(ctx: &egui::Context, shared: &Arc<OverlayShared>, actions: &Sender<OverlayAction>) {
-    let config = shared
-        .config
-        .lock()
-        .map(|c| c.clone())
-        .unwrap_or_default();
+    let config = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
     if !config.visible {
         return;
     }
@@ -377,11 +414,9 @@ fn draw_overlay(ctx: &egui::Context, shared: &OverlayShared, actions: &Sender<Ov
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
-    CentralPanel::default()
-        .frame(Frame::NONE)
-        .show(ctx, |ui| {
-            overlay_ui(ui, &theme, &model, opacity, actions, ctx);
-        });
+    CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
+        overlay_ui(ui, &theme, &model, opacity, actions, ctx);
+    });
 }
 
 fn overlay_ui(
@@ -410,7 +445,11 @@ fn overlay_ui(
 
     // --- Title row (drag handle) ---
     let title_rect = Rect::from_min_size(pos2(x0, y), vec2(width - 22.0, 19.0));
-    let drag = ui.interact(title_rect, ui.id().with("overlay-drag"), Sense::click_and_drag());
+    let drag = ui.interact(
+        title_rect,
+        ui.id().with("overlay-drag"),
+        Sense::click_and_drag(),
+    );
     if drag.drag_started() {
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     }
@@ -425,8 +464,12 @@ fn overlay_ui(
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
             ui.add(
-                egui::Label::new(RichText::new(title).color(text).font(FontId::proportional(15.0)))
-                    .truncate(),
+                egui::Label::new(
+                    RichText::new(title)
+                        .color(text)
+                        .font(FontId::proportional(15.0)),
+                )
+                .truncate(),
             );
         },
     );
@@ -437,7 +480,12 @@ fn overlay_ui(
     if close.hovered() {
         painter.rect_filled(close_rect, 4.0, hover_bg);
     }
-    draw_transport_icon(&painter, close_rect.shrink(2.0), TransportIcon::Close, muted);
+    draw_transport_icon(
+        &painter,
+        close_rect.shrink(2.0),
+        TransportIcon::Close,
+        muted,
+    );
     if close.clicked() {
         let _ = actions.send(OverlayAction::Close);
         ctx.request_repaint_of(ViewportId::ROOT);
@@ -446,7 +494,11 @@ fn overlay_ui(
     // --- Artist + time ---
     let artist_y = y + 20.0;
     let time_text = if model.has_track && model.duration > 0.0 {
-        format!("{} / {}", format_time(model.position), format_time(model.duration))
+        format!(
+            "{} / {}",
+            format_time(model.position),
+            format_time(model.duration)
+        )
     } else {
         String::new()
     };
@@ -457,8 +509,19 @@ fn overlay_ui(
             .max_rect(artist_rect)
             .layout(Layout::left_to_right(Align::Center)),
         |ui| {
-            let artist = if model.artist.is_empty() { "—" } else { model.artist.as_str() };
-            ui.add(egui::Label::new(RichText::new(artist).color(muted).font(FontId::proportional(12.0))).truncate());
+            let artist = if model.artist.is_empty() {
+                "—"
+            } else {
+                model.artist.as_str()
+            };
+            ui.add(
+                egui::Label::new(
+                    RichText::new(artist)
+                        .color(muted)
+                        .font(FontId::proportional(12.0)),
+                )
+                .truncate(),
+            );
         },
     );
     painter.text(
@@ -491,7 +554,11 @@ fn overlay_ui(
     let buttons = [
         (TransportIcon::Prev, OverlayAction::Prev),
         (
-            if model.playing { TransportIcon::Pause } else { TransportIcon::Play },
+            if model.playing {
+                TransportIcon::Pause
+            } else {
+                TransportIcon::Play
+            },
             OverlayAction::TogglePlay,
         ),
         (TransportIcon::Next, OverlayAction::Next),
@@ -517,8 +584,16 @@ fn overlay_ui(
     // Mute button + volume slider.
     let mute_rect = btn(3);
     let mute_resp = ui.interact(mute_rect, ui.id().with("overlay-mute"), Sense::click());
-    let mute_icon = if model.muted { TransportIcon::Mute } else { TransportIcon::Volume };
-    painter.rect_filled(mute_rect, 6.0, if mute_resp.hovered() { hover_bg } else { bg });
+    let mute_icon = if model.muted {
+        TransportIcon::Mute
+    } else {
+        TransportIcon::Volume
+    };
+    painter.rect_filled(
+        mute_rect,
+        6.0,
+        if mute_resp.hovered() { hover_bg } else { bg },
+    );
     draw_transport_icon(&painter, mute_rect.shrink(4.0), mute_icon, text);
     if mute_resp.clicked() {
         let _ = actions.send(OverlayAction::ToggleMute);
@@ -526,7 +601,10 @@ fn overlay_ui(
     }
 
     let slider_x = x0 + 4.0 * 29.0 + 4.0;
-    let slider_rect = Rect::from_min_size(pos2(slider_x, ctrl_y), vec2((content.max.x - slider_x).max(10.0), 26.0));
+    let slider_rect = Rect::from_min_size(
+        pos2(slider_x, ctrl_y),
+        vec2((content.max.x - slider_x).max(10.0), 26.0),
+    );
     let mut volume = model.volume.clamp(0.0, 1.0);
     ui.scope_builder(
         UiBuilder::new()
@@ -549,15 +627,25 @@ mod tests {
 
     #[test]
     fn viewport_and_sizes_are_stable() {
-        assert_eq!(viewport_id(), ViewportId::from_hash_of("music-player-overlay"));
+        assert_eq!(
+            viewport_id(),
+            ViewportId::from_hash_of("music-player-overlay")
+        );
         assert_eq!(OVERLAY_SIZE, [360.0, 138.0]);
         assert_eq!(REDRAW_INTERVAL, Duration::from_secs(1));
-        assert!(!OverlayConfig::default().click_through, "click-through is off by default");
+        assert!(
+            !OverlayConfig::default().click_through,
+            "click-through is off by default"
+        );
     }
 
     #[test]
     fn shared_state_is_shared() {
-        let shared = OverlayShared::new(Theme::default(), OverlayConfig::default(), OverlayModel::default());
+        let shared = OverlayShared::new(
+            Theme::default(),
+            OverlayConfig::default(),
+            OverlayModel::default(),
+        );
         let clone = Arc::clone(&shared);
         let model = OverlayModel {
             title: "Track".into(),
@@ -578,10 +666,10 @@ mod tests {
     fn tint_applies_opacity() {
         let c = tint(Rgba::rgb(255, 0, 0), 0.5);
         assert_eq!(c.a(), 128);
+        assert_eq!(c.r(), Color32::from_rgba_unmultiplied(255, 0, 0, 128).r());
         assert_eq!(
-            c.r(),
-            Color32::from_rgba_unmultiplied(255, 0, 0, 128).r()
+            tint(Rgba::rgb(10, 20, 30), 1.0),
+            Color32::from_rgb(10, 20, 30)
         );
-        assert_eq!(tint(Rgba::rgb(10, 20, 30), 1.0), Color32::from_rgb(10, 20, 30));
     }
 }

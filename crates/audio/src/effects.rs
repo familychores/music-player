@@ -222,7 +222,10 @@ pub fn render_effects(data: &StaticSoundData, fx: &Effects) -> Result<StaticSoun
         let n = chain.fill(&mut view);
         let (pairs, _) = buf[..n * 2].as_chunks::<2>();
         for pair in pairs {
-            out.push(Frame::new(pair[0].clamp(-1.0, 1.0), pair[1].clamp(-1.0, 1.0)));
+            out.push(Frame::new(
+                pair[0].clamp(-1.0, 1.0),
+                pair[1].clamp(-1.0, 1.0),
+            ));
         }
         total += n;
         if n < CHUNK_FRAMES || total >= max_frames {
@@ -230,7 +233,9 @@ pub fn render_effects(data: &StaticSoundData, fx: &Effects) -> Result<StaticSoun
         }
     }
     if out.is_empty() {
-        return Err(AudioError::Effects("пустой результат обработки".to_string()));
+        return Err(AudioError::Effects(
+            "пустой результат обработки".to_string(),
+        ));
     }
 
     Ok(StaticSoundData {
@@ -276,8 +281,16 @@ mod tests {
             ..Effects::default()
         };
         let out = render_effects(&data, &fx).unwrap();
-        let peak_in = data.frames.iter().map(|f| f.left.abs()).fold(0.0_f32, f32::max);
-        let peak_out = out.frames.iter().map(|f| f.left.abs()).fold(0.0_f32, f32::max);
+        let peak_in = data
+            .frames
+            .iter()
+            .map(|f| f.left.abs())
+            .fold(0.0_f32, f32::max);
+        let peak_out = out
+            .frames
+            .iter()
+            .map(|f| f.left.abs())
+            .fold(0.0_f32, f32::max);
         assert!(peak_out > peak_in * 1.5, "in={peak_in} out={peak_out}");
     }
 
@@ -293,7 +306,13 @@ mod tests {
         let energy = |range: std::ops::Range<usize>, ch: u8| -> f32 {
             out.frames[range]
                 .iter()
-                .map(|f| if ch == 0 { f.left * f.left } else { f.right * f.right })
+                .map(|f| {
+                    if ch == 0 {
+                        f.left * f.left
+                    } else {
+                        f.right * f.right
+                    }
+                })
                 .sum()
         };
         let early = 0..8000; // 0..1 s

@@ -164,7 +164,10 @@ impl ImagePicker {
                 }
                 for entry in &self.entries {
                     if entry.is_dir {
-                        if ui.selectable_label(false, format!("{}/", entry.name)).clicked() {
+                        if ui
+                            .selectable_label(false, format!("{}/", entry.name))
+                            .clicked()
+                        {
                             navigate = Some(entry.path.clone());
                         }
                     } else {

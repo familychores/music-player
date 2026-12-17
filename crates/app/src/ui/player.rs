@@ -52,7 +52,8 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             ui.horizontal(|ui| {
                 let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
                 if playing {
-                    ui.painter().circle_filled(dot.center(), 4.0, c32(theme.accent));
+                    ui.painter()
+                        .circle_filled(dot.center(), 4.0, c32(theme.accent));
                 } else {
                     ui.painter().circle_stroke(
                         dot.center(),
@@ -88,7 +89,8 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             let size = (avail_w * 0.52)
                 .min((avail_h - 262.0).max(150.0))
                 .clamp(150.0, 330.0);
-            let (disc_rect, _) = ui.allocate_exact_size(vec2(size + 36.0, size + 36.0), Sense::hover());
+            let (disc_rect, _) =
+                ui.allocate_exact_size(vec2(size + 36.0, size + 36.0), Sense::hover());
             paint_vinyl(
                 ui.painter(),
                 disc_rect,
@@ -112,8 +114,12 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 .truncate(),
             );
             ui.add(
-                egui::Label::new(RichText::new(&artist).size(15.0).color(c32(theme.text_muted)))
-                    .truncate(),
+                egui::Label::new(
+                    RichText::new(&artist)
+                        .size(15.0)
+                        .color(c32(theme.text_muted)),
+                )
+                .truncate(),
             );
 
             ui.add_space(12.0);
@@ -294,7 +300,11 @@ fn paint_vinyl(
     for i in 1..=9 {
         let groove_r = radius * (0.50 + 0.048 * i as f32);
         let alpha = if i % 2 == 0 { 14 } else { 8 };
-        painter.circle_stroke(c, groove_r, Stroke::new(1.0_f32, Color32::from_white_alpha(alpha)));
+        painter.circle_stroke(
+            c,
+            groove_r,
+            Stroke::new(1.0_f32, Color32::from_white_alpha(alpha)),
+        );
     }
 
     // Static light sheen on the record surface (two soft wedges).
@@ -369,10 +379,7 @@ fn paint_vinyl(
             let (sin, cos) = a.sin_cos();
             let dir = vec2(cos, sin);
             painter.line_segment(
-                [
-                    c + dir * label_r * 0.56,
-                    c + dir * label_r * 0.88,
-                ],
+                [c + dir * label_r * 0.56, c + dir * label_r * 0.88],
                 Stroke::new(
                     (size * 0.012).max(1.5),
                     c32a(theme.on_accent, if i % 3 == 0 { 0.75 } else { 0.38 }),
@@ -391,12 +398,20 @@ fn paint_vinyl(
 
     // Label ring, rotating index marker in the groove area, and spindle hole.
     painter.circle_stroke(c, label_r + 2.0, Stroke::new(2.0_f32, c32(theme.accent)));
-    painter.circle_stroke(c, label_r, Stroke::new(1.0_f32, Color32::from_black_alpha(110)));
+    painter.circle_stroke(
+        c,
+        label_r,
+        Stroke::new(1.0_f32, Color32::from_black_alpha(110)),
+    );
     let marker_a = angle - std::f32::consts::FRAC_PI_2;
     let marker = c + vec2(marker_a.cos(), marker_a.sin()) * radius * 0.965;
     painter.circle_filled(marker, (radius * 0.018).max(2.0), c32(theme.accent));
     painter.circle_filled(c, radius * 0.032, c32(theme.window_bg));
-    painter.circle_stroke(c, radius * 0.032, Stroke::new(1.0_f32, c32a(theme.text, 0.4)));
+    painter.circle_stroke(
+        c,
+        radius * 0.032,
+        Stroke::new(1.0_f32, c32a(theme.text, 0.4)),
+    );
 
     // Orbiting accent dot just outside the disc while playing.
     if playing {
@@ -462,9 +477,11 @@ pub fn playlist(app: &mut MusicPlayerApp, ui: &mut Ui) {
                             .color(c32(theme.text)),
                     );
                     ui.label(
-                        RichText::new("Нажмите «Добавить» или перетащите mp3, ogg, flac, wav в окно.")
-                            .small()
-                            .color(c32(theme.text_muted)),
+                        RichText::new(
+                            "Нажмите «Добавить» или перетащите mp3, ogg, flac, wav в окно.",
+                        )
+                        .small()
+                        .color(c32(theme.text_muted)),
                     );
                 });
                 return;
@@ -485,8 +502,7 @@ pub fn playlist(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
                     let width = (ui.available_width() - 10.0).max(60.0);
-                    let (rect, resp) =
-                        ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
+                    let (rect, resp) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
                     let hovered = resp.hovered();
                     let painter = ui.painter().with_clip_rect(rect);
                     let remove_rect = Rect::from_center_size(
@@ -629,8 +645,7 @@ pub fn playlist(app: &mut MusicPlayerApp, ui: &mut Ui) {
         pos2(ui.min_rect().left() + 14.0, ui.cursor().top()),
         vec2((ui.available_width() - 28.0).max(10.0), 1.0),
     );
-    ui.painter()
-        .rect_filled(sep, 0.5, c32a(theme.border, 0.55));
+    ui.painter().rect_filled(sep, 0.5, c32a(theme.border, 0.55));
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         ui.add_space(14.0);
@@ -673,7 +688,11 @@ fn paint_truncated(
     job.wrap = TextWrapping::truncate_at_width(max_width.max(8.0));
     let galley = painter.layout_job(job);
     let height = font.size + 4.0;
-    painter.galley(pos + vec2(0.0, (height - galley.size().y) * 0.5), galley, color);
+    painter.galley(
+        pos + vec2(0.0, (height - galley.size().y) * 0.5),
+        galley,
+        color,
+    );
 }
 
 /// Bottom mini player bar: cover, track info, waveform seek bar, volume.
@@ -705,8 +724,7 @@ pub fn mini_bar(app: &mut MusicPlayerApp, ui: &mut Ui) {
     };
 
     ui.horizontal(|ui| {
-        let (cover_rect, cover_resp) =
-            ui.allocate_exact_size(vec2(46.0, 46.0), Sense::click());
+        let (cover_rect, cover_resp) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::click());
         paint_tile(
             ui.painter(),
             cover_rect,
@@ -720,69 +738,57 @@ pub fn mini_bar(app: &mut MusicPlayerApp, ui: &mut Ui) {
         }
         ui.add_space(10.0);
 
-        ui.allocate_ui_with_layout(
-            vec2(164.0, 46.0),
-            Layout::top_down(Align::LEFT),
-            |ui| {
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(&title)
-                            .strong()
-                            .color(if has_track {
-                                c32(theme.text)
-                            } else {
-                                c32(theme.text_muted)
-                            }),
-                    )
-                    .truncate(),
-                );
-                ui.add(
-                    egui::Label::new(
-                        RichText::new(if artist.is_empty() {
-                            if has_track {
-                                "—"
-                            } else {
-                                ""
-                            }
+        ui.allocate_ui_with_layout(vec2(164.0, 46.0), Layout::top_down(Align::LEFT), |ui| {
+            ui.add_space(4.0);
+            ui.add(
+                egui::Label::new(RichText::new(&title).strong().color(if has_track {
+                    c32(theme.text)
+                } else {
+                    c32(theme.text_muted)
+                }))
+                .truncate(),
+            );
+            ui.add(
+                egui::Label::new(
+                    RichText::new(if artist.is_empty() {
+                        if has_track {
+                            "—"
                         } else {
-                            &artist
-                        })
-                        .small()
-                        .color(c32(theme.text_muted)),
-                    )
-                    .truncate(),
-                );
-            },
-        );
+                            ""
+                        }
+                    } else {
+                        &artist
+                    })
+                    .small()
+                    .color(c32(theme.text_muted)),
+                )
+                .truncate(),
+            );
+        });
         ui.add_space(6.0);
 
         let wave_w = (ui.available_width() - 178.0).max(110.0);
-        ui.allocate_ui_with_layout(
-            vec2(wave_w, 46.0),
-            Layout::top_down(Align::LEFT),
-            |ui| {
-                ui.horizontal(|ui| {
+        ui.allocate_ui_with_layout(vec2(wave_w, 46.0), Layout::top_down(Align::LEFT), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(ui::format_time(position))
+                        .small()
+                        .monospace()
+                        .color(c32(theme.text_muted)),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.label(
-                        RichText::new(ui::format_time(position))
+                        RichText::new(ui::format_time(duration))
                             .small()
                             .monospace()
                             .color(c32(theme.text_muted)),
                     );
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(ui::format_time(duration))
-                                .small()
-                                .monospace()
-                                .color(c32(theme.text_muted)),
-                        );
-                    });
                 });
-                if let Some(target) = ui::wave_seek_bar(ui, position, duration, &theme) {
-                    app.seek_to(target);
-                }
-            },
-        );
+            });
+            if let Some(target) = ui::wave_seek_bar(ui, position, duration, &theme) {
+                app.seek_to(target);
+            }
+        });
 
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if icon_button(ui, Icon::Expand, 32.0, &theme, false, true)

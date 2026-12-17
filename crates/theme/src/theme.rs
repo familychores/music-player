@@ -292,8 +292,16 @@ impl Theme {
     /// Clamps `radius` and `opacity` (and the background-independent numeric fields)
     /// to sane ranges. Returns the corrected theme.
     pub fn sanitized(mut self) -> Self {
-        self.radius = if self.radius.is_finite() { self.radius.clamp(0.0, 24.0) } else { 8.0 };
-        self.opacity = if self.opacity.is_finite() { self.opacity.clamp(0.3, 1.0) } else { 1.0 };
+        self.radius = if self.radius.is_finite() {
+            self.radius.clamp(0.0, 24.0)
+        } else {
+            8.0
+        };
+        self.opacity = if self.opacity.is_finite() {
+            self.opacity.clamp(0.3, 1.0)
+        } else {
+            1.0
+        };
         if self.name.trim().is_empty() {
             self.name = "Своя тема".into();
         }
@@ -330,7 +338,8 @@ mod tests {
 
     #[test]
     fn partial_toml_uses_defaults() {
-        let theme = Theme::from_toml("name = \"OnlyName\"\nopacity = 9.0\nradius = -3.0\n").unwrap();
+        let theme =
+            Theme::from_toml("name = \"OnlyName\"\nopacity = 9.0\nradius = -3.0\n").unwrap();
         assert_eq!(theme.name, "OnlyName");
         assert_eq!(theme.opacity, 1.0);
         assert_eq!(theme.radius, 0.0);

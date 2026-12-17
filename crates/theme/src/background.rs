@@ -15,9 +15,17 @@ pub enum Background {
     /// One flat color.
     Solid { color: Rgba },
     /// Linear gradient between two colors, `angle_deg` measured clockwise from "to the right".
-    Gradient { from: Rgba, to: Rgba, angle_deg: f32 },
+    Gradient {
+        from: Rgba,
+        to: Rgba,
+        angle_deg: f32,
+    },
     /// Soft procedural blur: glowing blobs of `accent` over `color`.
-    Blur { color: Rgba, accent: Rgba, radius: f32 },
+    Blur {
+        color: Rgba,
+        accent: Rgba,
+        radius: f32,
+    },
     /// User image from disk, optionally dimmed and blurred.
     Image { path: PathBuf, dim: f32, blur: f32 },
 }

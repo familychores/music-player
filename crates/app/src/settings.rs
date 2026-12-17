@@ -66,7 +66,8 @@ impl Default for Settings {
 
 /// Path of the config file (`$XDG_CONFIG_HOME/music-player/config.toml`).
 pub fn config_path() -> Option<PathBuf> {
-    ProjectDirs::from("io", "MusicPlayer", "music-player").map(|d| d.config_dir().join("config.toml"))
+    ProjectDirs::from("io", "MusicPlayer", "music-player")
+        .map(|d| d.config_dir().join("config.toml"))
 }
 
 impl Settings {
@@ -87,7 +88,10 @@ impl Settings {
                 }
                 Err(error) => (
                     Self::default(),
-                    Some(format!("Настройки повреждены ({}): {error}", path.display())),
+                    Some(format!(
+                        "Настройки повреждены ({}): {error}",
+                        path.display()
+                    )),
                 ),
             },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => (Self::default(), None),
@@ -100,11 +104,13 @@ impl Settings {
 
     /// Saves the settings atomically (write temp file, then rename).
     pub fn save(&self) -> Result<(), String> {
-        let path = config_path().ok_or_else(|| "Не удалось определить каталог настроек (XDG)".to_string())?;
+        let path = config_path()
+            .ok_or_else(|| "Не удалось определить каталог настроек (XDG)".to_string())?;
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
         }
-        let text = toml::to_string_pretty(self).map_err(|e| format!("сериализация настроек: {e}"))?;
+        let text =
+            toml::to_string_pretty(self).map_err(|e| format!("сериализация настроек: {e}"))?;
         let tmp = path.with_extension("toml.tmp");
         std::fs::write(&tmp, text).map_err(|e| format!("{}: {e}", tmp.display()))?;
         std::fs::rename(&tmp, &path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -123,16 +129,33 @@ impl Settings {
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
         self.effects = self.effects.clone().sanitized();
         if let Background::Image { dim, blur, .. } = &mut self.background {
-            *dim = if dim.is_finite() { dim.clamp(0.0, 1.0) } else { 0.0 };
-            *blur = if blur.is_finite() { blur.clamp(0.0, 1.0) } else { 0.0 };
+            *dim = if dim.is_finite() {
+                dim.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            *blur = if blur.is_finite() {
+                blur.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
         }
         if let Background::Gradient { angle_deg, .. } = &mut self.background {
-            *angle_deg = if angle_deg.is_finite() { angle_deg.rem_euclid(360.0) } else { 90.0 };
+            *angle_deg = if angle_deg.is_finite() {
+                angle_deg.rem_euclid(360.0)
+            } else {
+                90.0
+            };
         }
         if let Background::Blur { radius, .. } = &mut self.background {
-            *radius = if radius.is_finite() { radius.clamp(40.0, 400.0) } else { 150.0 };
+            *radius = if radius.is_finite() {
+                radius.clamp(40.0, 400.0)
+            } else {
+                150.0
+            };
         }
-        self.covers.retain(|track, cover| !track.is_empty() && !cover.as_os_str().is_empty());
+        self.covers
+            .retain(|track, cover| !track.is_empty() && !cover.as_os_str().is_empty());
     }
 }
 
@@ -220,6 +243,9 @@ mod tests {
     #[test]
     fn default_theme_id_is_valid() {
         let s = Settings::default();
-        assert_eq!(theme_from_id(&s.theme_id, None), BuiltinTheme::Cosmos.theme());
+        assert_eq!(
+            theme_from_id(&s.theme_id, None),
+            BuiltinTheme::Cosmos.theme()
+        );
     }
 }

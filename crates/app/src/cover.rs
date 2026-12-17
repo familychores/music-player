@@ -97,11 +97,8 @@ impl CoverArt {
                 match load_rgba_bounded(&path, 1024) {
                     Ok((size, rgba)) => {
                         let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
-                        self.texture = Some(ctx.load_texture(
-                            "track-cover",
-                            image,
-                            TextureOptions::LINEAR,
-                        ));
+                        self.texture =
+                            Some(ctx.load_texture("track-cover", image, TextureOptions::LINEAR));
                     }
                     Err(error) => self.error = Some(error),
                 }

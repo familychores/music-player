@@ -63,7 +63,10 @@ impl Rgba {
         };
         let chars: Vec<char> = s.chars().collect();
         let c = |i: usize| -> Result<char, ThemeError> {
-            chars.get(i).copied().ok_or_else(|| ThemeError::Color(input.to_string()))
+            chars
+                .get(i)
+                .copied()
+                .ok_or_else(|| ThemeError::Color(input.to_string()))
         };
         match s.len() {
             3 => {
@@ -102,7 +105,9 @@ impl Rgba {
     /// Linear interpolation in sRGB space, `t` clamped to `0.0..=1.0`.
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let t = t.clamp(0.0, 1.0);
-        let mix = |a: u8, b: u8| -> u8 { (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8 };
+        let mix = |a: u8, b: u8| -> u8 {
+            (f32::from(a) + (f32::from(b) - f32::from(a)) * t).round() as u8
+        };
         Self {
             r: mix(self.r, other.r),
             g: mix(self.g, other.g),

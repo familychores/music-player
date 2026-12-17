@@ -245,7 +245,9 @@ impl Player {
                     .unwrap_or_else(|| "аудиовыход не инициализирован".to_string()),
             )
         })?;
-        let handle = manager.play(data).map_err(|e| AudioError::Play(e.to_string()))?;
+        let handle = manager
+            .play(data)
+            .map_err(|e| AudioError::Play(e.to_string()))?;
         self.handle = Some(handle);
         self.apply_volume();
         Ok(())

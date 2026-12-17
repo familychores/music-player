@@ -18,7 +18,9 @@ pub fn card(theme: &Theme) -> Frame {
     Frame::new()
         .fill(c32a(theme.panel_bg, 0.72 * theme.opacity))
         .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.65)))
-        .corner_radius(CornerRadius::same(theme.radius.round().clamp(6.0, 26.0) as u8))
+        .corner_radius(CornerRadius::same(
+            theme.radius.round().clamp(6.0, 26.0) as u8
+        ))
         .inner_margin(Margin::same(18))
 }
 
@@ -200,9 +202,11 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line((0.0, 0.34), (0.0, 0.08));
         }
         Icon::Overlay => {
-            let back = Rect::from_center_size(c + vec2(s * 0.09, -s * 0.09), vec2(s * 0.58, s * 0.46));
+            let back =
+                Rect::from_center_size(c + vec2(s * 0.09, -s * 0.09), vec2(s * 0.58, s * 0.46));
             painter.rect_stroke(back, s * 0.10, stroke, StrokeKind::Inside);
-            let front = Rect::from_center_size(c + vec2(-s * 0.08, s * 0.08), vec2(s * 0.58, s * 0.46));
+            let front =
+                Rect::from_center_size(c + vec2(-s * 0.08, s * 0.08), vec2(s * 0.58, s * 0.46));
             painter.rect_filled(front, s * 0.10, color);
         }
         Icon::Music => {
@@ -229,7 +233,11 @@ pub fn icon_button(
     primary: bool,
     enabled: bool,
 ) -> Response {
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
     let (rect, resp) = ui.allocate_exact_size(vec2(size, size), sense);
     let hovered = resp.hovered() && enabled;
     let pressed = resp.is_pointer_button_down_on() && enabled;
@@ -268,7 +276,11 @@ pub fn icon_button(
     };
 
     if primary && enabled {
-        painter.circle_filled(center, radius + if hovered { 7.0 } else { 5.0 }, c32a(theme.accent, if hovered { 0.22 } else { 0.12 }));
+        painter.circle_filled(
+            center,
+            radius + if hovered { 7.0 } else { 5.0 },
+            c32a(theme.accent, if hovered { 0.22 } else { 0.12 }),
+        );
     }
     painter.circle_filled(center, radius, bg);
     if let Some(border) = border {
@@ -291,10 +303,7 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, theme: &T
             Stroke::new(1.0_f32, c32a(theme.accent, 0.55)),
             StrokeKind::Inside,
         );
-        let bar = Rect::from_center_size(
-            pos2(rect.left() + 1.5, rect.center().y),
-            vec2(3.0, 24.0),
-        );
+        let bar = Rect::from_center_size(pos2(rect.left() + 1.5, rect.center().y), vec2(3.0, 24.0));
         painter.rect_filled(bar, 2.0, c32(theme.accent));
     } else if hovered {
         painter.rect_filled(rect, 14.0, c32a(theme.widget_hover, 0.75));
@@ -306,7 +315,8 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, theme: &T
     } else {
         c32a(theme.text_muted, 0.95)
     };
-    let icon_rect = Rect::from_center_size(pos2(rect.center().x, rect.top() + 21.0), vec2(22.0, 22.0));
+    let icon_rect =
+        Rect::from_center_size(pos2(rect.center().x, rect.top() + 21.0), vec2(22.0, 22.0));
     paint_icon(painter, icon_rect, icon, color);
     painter.text(
         pos2(rect.center().x, rect.bottom() - 12.0),
@@ -436,7 +446,12 @@ pub fn chip(ui: &mut Ui, text: &str, theme: &Theme) {
         .corner_radius(8.0)
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).small().strong().color(c32(theme.accent)));
+            ui.label(
+                egui::RichText::new(text)
+                    .small()
+                    .strong()
+                    .color(c32(theme.accent)),
+            );
         });
 }
 
@@ -480,7 +495,12 @@ pub fn paint_tile(
     } else {
         c32a(theme.text_muted, 0.85)
     };
-    paint_icon(painter, rect.shrink(rect.width() * 0.28), Icon::Music, icon_color);
+    paint_icon(
+        painter,
+        rect.shrink(rect.width() * 0.28),
+        Icon::Music,
+        icon_color,
+    );
 }
 
 /// UV rectangle that crops `image` to fill `screen` ("cover").

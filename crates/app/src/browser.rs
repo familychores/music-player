@@ -53,9 +53,7 @@ impl Default for FileBrowser {
 impl FileBrowser {
     /// Starts browsing in `dir` (falls back to home / root).
     pub fn open_in(&mut self, dir: Option<PathBuf>) {
-        let target = dir
-            .filter(|p| p.is_dir())
-            .unwrap_or_else(home_dir);
+        let target = dir.filter(|p| p.is_dir()).unwrap_or_else(home_dir);
         self.navigate(target);
     }
 
@@ -165,7 +163,10 @@ impl FileBrowser {
         });
 
         ui.horizontal(|ui| {
-            if ui.checkbox(&mut self.show_all, "Показывать все файлы").changed() {
+            if ui
+                .checkbox(&mut self.show_all, "Показывать все файлы")
+                .changed()
+            {
                 self.reload();
             }
             if ui
@@ -180,11 +181,7 @@ impl FileBrowser {
                     action = Some(BrowserAction::Add(files));
                 }
             }
-            ui.label(
-                RichText::new("mp3 · ogg · flac · wav")
-                    .small()
-                    .weak(),
-            );
+            ui.label(RichText::new("mp3 · ogg · flac · wav").small().weak());
         });
 
         if let Some(error) = &self.error {
@@ -196,7 +193,14 @@ impl FileBrowser {
         // Path breadcrumbs (clickable parents).
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("Путь:").weak());
-            for (i, ancestor) in self.cwd.ancestors().collect::<Vec<_>>().iter().rev().enumerate() {
+            for (i, ancestor) in self
+                .cwd
+                .ancestors()
+                .collect::<Vec<_>>()
+                .iter()
+                .rev()
+                .enumerate()
+            {
                 if i > 0 {
                     ui.label(RichText::new("/").weak());
                 }

@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
-use egui::{pos2, vec2, Color32, Context, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions};
+use egui::{
+    pos2, vec2, Color32, Context, Mesh, Painter, Pos2, Rect, TextureHandle, TextureOptions,
+};
 use mp_theme::{Background, Rgba, Theme};
 
 use self::background_decode::decode_frames;
@@ -447,10 +449,30 @@ fn paint_blur_blobs(painter: &Painter, rect: Rect, accent: Rgba, radius: f32, st
     let radius = radius.clamp(40.0, 480.0);
     let (w, h) = (rect.width(), rect.height());
     let blobs = [
-        (rect.left() + w * 0.22, rect.top() + h * 0.24, radius * 1.20, 0.40),
-        (rect.left() + w * 0.80, rect.top() + h * 0.18, radius * 0.95, 0.32),
-        (rect.left() + w * 0.64, rect.top() + h * 0.82, radius * 1.40, 0.34),
-        (rect.left() + w * 0.10, rect.top() + h * 0.86, radius * 0.85, 0.26),
+        (
+            rect.left() + w * 0.22,
+            rect.top() + h * 0.24,
+            radius * 1.20,
+            0.40,
+        ),
+        (
+            rect.left() + w * 0.80,
+            rect.top() + h * 0.18,
+            radius * 0.95,
+            0.32,
+        ),
+        (
+            rect.left() + w * 0.64,
+            rect.top() + h * 0.82,
+            radius * 1.40,
+            0.34,
+        ),
+        (
+            rect.left() + w * 0.10,
+            rect.top() + h * 0.86,
+            radius * 0.85,
+            0.26,
+        ),
     ];
     const RINGS: usize = 24;
     for (cx, cy, blob_radius, blob_strength) in blobs {
@@ -512,7 +534,10 @@ mod tests {
         let theme = Theme::default();
         let solid = BgKind::Solid.default_for(&theme);
         assert!(matches!(solid, Background::Solid { color } if color == theme.window_bg));
-        assert_eq!(BgKind::of(&BgKind::Image.default_for(&theme)), BgKind::Image);
+        assert_eq!(
+            BgKind::of(&BgKind::Image.default_for(&theme)),
+            BgKind::Image
+        );
     }
 
     #[test]
@@ -538,9 +563,7 @@ mod tests {
                 .unwrap();
             for color in [[255, 0, 0, 255], [0, 0, 255, 255]] {
                 let frame = image::RgbaImage::from_pixel(6, 6, image::Rgba(color));
-                encoder
-                    .encode_frame(image::Frame::new(frame))
-                    .unwrap();
+                encoder.encode_frame(image::Frame::new(frame)).unwrap();
             }
         }
         let decoded = decode_frames(&gif_path, 0.0, 0.0).unwrap();

@@ -1,8 +1,6 @@
 //! "Темы" tab: minimalist built-in themes, background editor (incl. GIF/JPEG/PNG) and TOML theme editor.
 
-use egui::{
-    pos2, vec2, Mesh, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui,
-};
+use egui::{pos2, vec2, Mesh, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui};
 use mp_theme::{Background, BuiltinTheme, Rgba, Theme};
 
 use crate::app::MusicPlayerApp;
@@ -92,7 +90,10 @@ fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                         .enumerate()
                     {
                         painter.circle_filled(
-                            pos2(preview.left() + 12.0 + i as f32 * 11.0, preview.bottom() - 10.0),
+                            pos2(
+                                preview.left() + 12.0 + i as f32 * 11.0,
+                                preview.bottom() - 10.0,
+                            ),
                             3.0,
                             c32(color),
                         );
@@ -104,9 +105,13 @@ fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                             .color(c32(palette.text)),
                     );
                     ui.label(
-                        RichText::new(if active { "выбрана" } else { "нажмите" })
-                            .small()
-                            .color(c32(palette.text_muted)),
+                        RichText::new(if active {
+                            "выбрана"
+                        } else {
+                            "нажмите"
+                        })
+                        .small()
+                        .color(c32(palette.text_muted)),
                     );
                 });
             let response = ui.interact(
@@ -253,7 +258,12 @@ fn rgba_editor(ui: &mut Ui, label: &str, color: &mut Rgba) {
     ui.horizontal(|ui| {
         let mut egui_color = c32(*color);
         if ui.color_edit_button_srgba(&mut egui_color).changed() {
-            *color = Rgba::new(egui_color.r(), egui_color.g(), egui_color.b(), egui_color.a());
+            *color = Rgba::new(
+                egui_color.r(),
+                egui_color.g(),
+                egui_color.b(),
+                egui_color.a(),
+            );
         }
         ui.label(label);
         ui.label(

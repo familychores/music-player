@@ -27,7 +27,10 @@ pub enum ThemeError {
 impl fmt::Display for ThemeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Color(s) => write!(f, "invalid color {s:?}: expected #RGB, #RRGGBB or #RRGGBBAA"),
+            Self::Color(s) => write!(
+                f,
+                "invalid color {s:?}: expected #RGB, #RRGGBB or #RRGGBBAA"
+            ),
             Self::Toml(e) => write!(f, "invalid theme TOML: {e}"),
             Self::Serialize(e) => write!(f, "failed to encode theme: {e}"),
         }

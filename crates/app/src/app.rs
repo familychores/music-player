@@ -312,7 +312,11 @@ impl MusicPlayerApp {
     /// track, or 0 while unknown).
     pub(crate) fn display_duration(&self) -> f64 {
         if self.preparing && self.prep_kind == PrepKind::NewTrack {
-            return self.track_info.as_ref().map(|i| i.duration_secs).unwrap_or(0.0);
+            return self
+                .track_info
+                .as_ref()
+                .map(|i| i.duration_secs)
+                .unwrap_or(0.0);
         }
         if self.player.duration() > 0.0 {
             return self.player.duration();
@@ -454,8 +458,7 @@ impl MusicPlayerApp {
             self.settings_dirty = true;
             self.settings_changed_at = Instant::now();
         }
-        if self.settings_dirty
-            && self.settings_changed_at.elapsed() >= Duration::from_millis(1200)
+        if self.settings_dirty && self.settings_changed_at.elapsed() >= Duration::from_millis(1200)
         {
             self.settings_dirty = false;
             let mut snapshot = self.collect_settings();
@@ -516,7 +519,8 @@ impl MusicPlayerApp {
         };
         let dir = dir.filter(|p| p.is_dir());
         self.image_target = Some(ImageTarget::Background);
-        self.image_picker.open_in("Выбрать фон окна (PNG / JPEG / GIF)", dir);
+        self.image_picker
+            .open_in("Выбрать фон окна (PNG / JPEG / GIF)", dir);
     }
 
     fn image_picker_window(&mut self, ctx: &Context) {
@@ -558,14 +562,17 @@ impl MusicPlayerApp {
             self.notify("Сначала включите трек, затем выберите для него обложку");
             return;
         };
-        self.covers.insert(track.to_string_lossy().into_owned(), path.clone());
+        self.covers
+            .insert(track.to_string_lossy().into_owned(), path.clone());
         self.cover_art = CoverArt::default();
         self.notify("Обложка трека установлена");
     }
 
     /// Removes the manual cover of the current track (folder art still works).
     pub(crate) fn clear_current_cover(&mut self) {
-        let Some(track) = self.current_track() else { return };
+        let Some(track) = self.current_track() else {
+            return;
+        };
         let key = track.to_string_lossy().into_owned();
         if self.covers.remove(&key).is_some() {
             self.cover_art = CoverArt::default();
@@ -671,8 +678,8 @@ impl MusicPlayerApp {
     }
 
     fn advance(&mut self, wrap: bool) -> bool {
-        let selected = self.queue.next_track().is_some()
-            || (wrap && self.queue.select(0).is_some());
+        let selected =
+            self.queue.next_track().is_some() || (wrap && self.queue.select(0).is_some());
         if selected {
             if let Some(path) = self.queue.current().cloned() {
                 self.play_path(&path);
@@ -974,7 +981,13 @@ impl MusicPlayerApp {
         } else {
             0.0
         };
-        let k = (dt * if target > self.vinyl_velocity { 3.2 } else { 2.0 }).min(1.0);
+        let k = (dt
+            * if target > self.vinyl_velocity {
+                3.2
+            } else {
+                2.0
+            })
+        .min(1.0);
         self.vinyl_velocity += (target - self.vinyl_velocity) * k;
         if target == 0.0 && self.vinyl_velocity.abs() < 0.02 {
             self.vinyl_velocity = 0.0;
@@ -991,13 +1004,19 @@ impl MusicPlayerApp {
         ui.vertical_centered(|ui| {
             ui.add_space(4.0);
             let (rect, _) = ui.allocate_exact_size(egui::vec2(40.0, 40.0), egui::Sense::hover());
-            ui.painter().circle_filled(rect.center(), 20.0, c32a(theme.accent, 0.18));
+            ui.painter()
+                .circle_filled(rect.center(), 20.0, c32a(theme.accent, 0.18));
             ui.painter().circle_stroke(
                 rect.center(),
                 19.5,
                 Stroke::new(1.0_f32, c32a(theme.accent, 0.55)),
             );
-            ui::paint_icon(ui.painter(), rect.shrink(10.0), Icon::Music, c32(theme.accent));
+            ui::paint_icon(
+                ui.painter(),
+                rect.shrink(10.0),
+                Icon::Music,
+                c32(theme.accent),
+            );
             ui.add_space(14.0);
         });
         for tab in Tab::ALL {
@@ -1044,11 +1063,7 @@ impl MusicPlayerApp {
                 Color32::from_rgb(0xFF, 0xE4, 0xE8),
             )
         } else {
-            (
-                c32(theme.panel_bg),
-                c32(theme.accent),
-                c32(theme.text),
-            )
+            (c32(theme.panel_bg), c32(theme.accent), c32(theme.text))
         };
         egui::Area::new(Id::new("notice"))
             .anchor(Align2::RIGHT_BOTTOM, [-84.0, -102.0])
@@ -1083,12 +1098,19 @@ impl eframe::App for MusicPlayerApp {
         }
         let theme = self.theme.clone();
         let screen = ctx.screen_rect();
-        self.bg_renderer.paint(ctx, screen, &theme, &self.background);
+        self.bg_renderer
+            .paint(ctx, screen, &theme, &self.background);
 
         let panel_frame = |alpha: f32| {
             Frame::new()
-                .fill(crate::theme_ext::c32a(theme.panel_bg, alpha * theme.opacity))
-                .stroke(Stroke::new(1.0_f32, crate::theme_ext::c32a(theme.border, 0.45)))
+                .fill(crate::theme_ext::c32a(
+                    theme.panel_bg,
+                    alpha * theme.opacity,
+                ))
+                .stroke(Stroke::new(
+                    1.0_f32,
+                    crate::theme_ext::c32a(theme.border, 0.45),
+                ))
         };
 
         egui::SidePanel::right("rail")

@@ -11,7 +11,9 @@ pub fn c32(c: Rgba) -> Color32 {
 
 /// Converts a theme color and multiplies its alpha by `opacity`.
 pub fn c32a(c: Rgba, opacity: f32) -> Color32 {
-    let alpha = (f32::from(c.a) * opacity.clamp(0.0, 1.0)).round().clamp(0.0, 255.0) as u8;
+    let alpha = (f32::from(c.a) * opacity.clamp(0.0, 1.0))
+        .round()
+        .clamp(0.0, 255.0) as u8;
     Color32::from_rgba_unmultiplied(c.r, c.g, c.b, alpha)
 }
 
