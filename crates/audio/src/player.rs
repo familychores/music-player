@@ -5,10 +5,11 @@ use std::path::{Path, PathBuf};
 use cpal::traits::{DeviceTrait, HostTrait};
 use kira::backend::cpal::CpalBackendSettings;
 use kira::sound::static_sound::{StaticSoundData, StaticSoundHandle};
-use kira::sound::PlaybackState;
+use kira::sound::streaming::{StreamingSoundData, StreamingSoundHandle};
+use kira::sound::{FromFileError, PlaybackState};
 use kira::{AudioManager, AudioManagerSettings, Decibels, Tween};
 
-use crate::effects::{render_effects, Effects};
+use crate::effects::{render_effects_owned, Effects};
 use crate::AudioError;
 
 /// Information about the track that is currently loaded.
@@ -63,37 +64,142 @@ pub(crate) fn decode_file(path: &Path) -> Result<StaticSoundData, AudioError> {
     })
 }
 
-/// A fully decoded and effect-processed track, ready to be started on the
-/// audio thread. Produced by [`prepare_file`] on a background worker so the
-/// UI thread never decodes audio or renders effects.
+/// Audio ready for [`Player::play_prepared`]. Tracks without active effects
+/// are streamed from disk by kira, so playback starts after reading only the
+/// file header instead of decoding the whole track first. Tracks with active
+/// effects are fully decoded and rendered offline on the worker thread.
+pub enum PreparedAudio {
+    /// Fully decoded (and, if needed, effect-processed) samples.
+    Static(StaticSoundData),
+    /// Header-parsed file streamed and decoded during playback.
+    Streaming(StreamingSoundData<FromFileError>),
+}
+
+impl PreparedAudio {
+    fn duration_secs(&self) -> f64 {
+        match self {
+            Self::Static(data) => data.duration().as_secs_f64(),
+            Self::Streaming(stream) => stream.duration().as_secs_f64(),
+        }
+    }
+
+    fn sample_rate(&self) -> u32 {
+        match self {
+            Self::Static(data) => data.sample_rate,
+            // kira does not expose the streaming decoder's sample rate.
+            Self::Streaming(_) => 0,
+        }
+    }
+}
+
+/// A prepared track, ready to be started on the audio thread. Produced by
+/// [`prepare_file`] on a background worker so the UI thread never decodes
+/// audio or renders effects.
 pub struct PreparedTrack {
-    /// Rendered audio data.
-    pub data: StaticSoundData,
+    /// Streamed or rendered audio data.
+    pub audio: PreparedAudio,
     /// Metadata of the original (unprocessed) track.
     pub info: TrackInfo,
-    /// Tempo factor of `data` relative to the original track.
+    /// Tempo factor of `audio` relative to the original track.
     pub tempo: f32,
-    /// Effect settings rendered into `data`.
+    /// Effect settings applied to `audio`.
     pub effects: Effects,
 }
 
-/// Decodes `path` and renders `fx` into it. Safe to call from a worker thread:
-/// nothing here touches the audio device or the UI.
+/// Prepares `path` with `fx`. Without active effects the file is only opened
+/// and its header parsed (kiра streams it during playback), so long tracks
+/// start almost instantly. With active effects the file is decoded once and
+/// rendered offline with a zero-copy fast path for gain/8D. Safe to call from
+/// a worker thread: nothing here touches the audio device or the UI.
 pub fn prepare_file(path: &Path, fx: &Effects) -> Result<PreparedTrack, AudioError> {
     let fx = fx.clone().sanitized();
+    if !fx.is_active() {
+        let stream = StreamingSoundData::from_file(path).map_err(|e| AudioError::Decode {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        let info = TrackInfo {
+            path: path.to_path_buf(),
+            duration_secs: stream.duration().as_secs_f64(),
+            sample_rate: 0,
+        };
+        return Ok(PreparedTrack {
+            audio: PreparedAudio::Streaming(stream),
+            info,
+            tempo: 1.0,
+            effects: fx,
+        });
+    }
     let data = decode_file(path)?;
     let info = TrackInfo {
         path: path.to_path_buf(),
         duration_secs: data.duration().as_secs_f64(),
         sample_rate: data.sample_rate,
     };
-    let rendered = render_effects(&data, &fx)?;
+    let rendered = render_effects_owned(data, &fx)?;
     Ok(PreparedTrack {
-        data: rendered,
+        audio: PreparedAudio::Static(rendered),
         info,
         tempo: fx.tempo(),
         effects: fx,
     })
+}
+
+/// Playback handle for either static or streamed kira sounds.
+enum SoundHandle {
+    Static(StaticSoundHandle),
+    Streaming(StreamingSoundHandle<FromFileError>),
+}
+
+impl SoundHandle {
+    fn state(&self) -> PlaybackState {
+        match self {
+            Self::Static(handle) => handle.state(),
+            Self::Streaming(handle) => handle.state(),
+        }
+    }
+
+    fn position(&self) -> f64 {
+        match self {
+            Self::Static(handle) => handle.position(),
+            Self::Streaming(handle) => handle.position(),
+        }
+    }
+
+    fn pause(&mut self, tween: Tween) {
+        match self {
+            Self::Static(handle) => handle.pause(tween),
+            Self::Streaming(handle) => handle.pause(tween),
+        }
+    }
+
+    fn resume(&mut self, tween: Tween) {
+        match self {
+            Self::Static(handle) => handle.resume(tween),
+            Self::Streaming(handle) => handle.resume(tween),
+        }
+    }
+
+    fn stop(&mut self, tween: Tween) {
+        match self {
+            Self::Static(handle) => handle.stop(tween),
+            Self::Streaming(handle) => handle.stop(tween),
+        }
+    }
+
+    fn seek_to(&mut self, position: f64) {
+        match self {
+            Self::Static(handle) => handle.seek_to(position),
+            Self::Streaming(handle) => handle.seek_to(position),
+        }
+    }
+
+    fn set_volume(&mut self, volume: impl Into<kira::Value<Decibels>>, tween: Tween) {
+        match self {
+            Self::Static(handle) => handle.set_volume(volume, tween),
+            Self::Streaming(handle) => handle.set_volume(volume, tween),
+        }
+    }
 }
 
 /// Music player. Never panics because of missing audio hardware: if no output
@@ -101,7 +207,7 @@ pub fn prepare_file(path: &Path, fx: &Effects) -> Result<PreparedTrack, AudioErr
 /// calls return [`AudioError::NoOutput`].
 pub struct Player {
     manager: Option<AudioManager>,
-    handle: Option<StaticSoundHandle>,
+    handle: Option<SoundHandle>,
     device_name: Option<String>,
     error: Option<String>,
     volume: f32,
@@ -166,24 +272,26 @@ impl Player {
     /// [`prepare_file`] on a worker thread followed by [`Player::play_prepared`].
     pub fn play_file(&mut self, path: &Path) -> Result<TrackInfo, AudioError> {
         let prepared = prepare_file(path, &self.effects)?;
-        self.play_prepared(&prepared, None, true)?;
-        Ok(prepared.info)
+        let info = prepared.info.clone();
+        self.play_prepared(prepared, None, true)?;
+        Ok(info)
     }
 
     /// Starts an already prepared track (optionally at `position`, possibly
-    /// paused). This is cheap: no decoding or effect rendering happens here.
+    /// paused). This is cheap: the audio worker already decoded/rendered it
+    /// (or opened a stream), so nothing blocking happens here.
     pub fn play_prepared(
         &mut self,
-        prepared: &PreparedTrack,
+        prepared: PreparedTrack,
         position: Option<f64>,
         playing: bool,
     ) -> Result<(), AudioError> {
-        self.play_data(prepared.data.clone())?;
+        self.play_audio(prepared.audio)?;
         // Display time stays in original-track time; `duration` excludes tails.
         self.duration = prepared.info.duration_secs;
         self.tempo = prepared.tempo;
-        self.effects = prepared.effects.clone();
-        self.current_path = Some(prepared.info.path.clone());
+        self.effects = prepared.effects;
+        self.current_path = Some(prepared.info.path);
         if let Some(position) = position {
             self.seek_to(position);
         }
@@ -219,24 +327,15 @@ impl Player {
         }
         let was_playing = self.is_playing();
         let position = self.position();
-        let data = decode_file(&path)?;
-        let rendered = render_effects(&data, &self.effects)?;
-        self.play_data(rendered)?;
-        self.duration = data.duration().as_secs_f64();
-        self.tempo = self.effects.tempo();
-        self.current_path = Some(path);
-        self.seek_to(position);
-        if !was_playing {
-            self.pause();
-        }
-        Ok(())
+        let prepared = prepare_file(&path, &self.effects)?;
+        self.play_prepared(prepared, Some(position), was_playing)
     }
 
-    /// Starts playing already decoded data, replacing the current sound.
-    pub(crate) fn play_data(&mut self, data: StaticSoundData) -> Result<(), AudioError> {
+    /// Starts playing prepared audio, replacing the current sound.
+    fn play_audio(&mut self, audio: PreparedAudio) -> Result<(), AudioError> {
         self.stop();
-        self.duration = data.duration().as_secs_f64();
-        self.sample_rate = data.sample_rate;
+        self.duration = audio.duration_secs();
+        self.sample_rate = audio.sample_rate();
         self.tempo = 1.0;
         let manager = self.manager.as_mut().ok_or_else(|| {
             AudioError::NoOutput(
@@ -245,9 +344,16 @@ impl Player {
                     .unwrap_or_else(|| "аудиовыход не инициализирован".to_string()),
             )
         })?;
-        let handle = manager
-            .play(data)
-            .map_err(|e| AudioError::Play(e.to_string()))?;
+        let handle = match audio {
+            PreparedAudio::Static(data) => manager
+                .play(data)
+                .map(SoundHandle::Static)
+                .map_err(|e| AudioError::Play(e.to_string()))?,
+            PreparedAudio::Streaming(stream) => manager
+                .play(stream)
+                .map(SoundHandle::Streaming)
+                .map_err(|e| AudioError::Play(e.to_string()))?,
+        };
         self.handle = Some(handle);
         self.apply_volume();
         Ok(())
@@ -408,5 +514,61 @@ mod tests {
         assert_eq!(amplitude_to_db(1.0), 0.0);
         assert_eq!(amplitude_to_db(0.0), -60.0);
         assert!((amplitude_to_db(0.5) - -6.02).abs() < 0.05);
+    }
+
+    fn write_test_wav(path: &Path, frames: usize, sample_rate: u32) {
+        let data_len = (frames * 4) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_len as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_len).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        bytes.extend_from_slice(&2u16.to_le_bytes()); // stereo
+        bytes.extend_from_slice(&sample_rate.to_le_bytes());
+        bytes.extend_from_slice(&(sample_rate * 4).to_le_bytes());
+        bytes.extend_from_slice(&4u16.to_le_bytes());
+        bytes.extend_from_slice(&16u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_len.to_le_bytes());
+        for i in 0..frames {
+            let sample = ((i as f32 * 0.05).sin() * 12000.0) as i16;
+            bytes.extend_from_slice(&sample.to_le_bytes());
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn prepare_file_streams_inactive_effects_and_decodes_active() {
+        let path = std::env::temp_dir().join(format!(
+            "mp-prepare-test-{}-{}.wav",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        write_test_wav(&path, 8000, 8000);
+
+        let streamed = prepare_file(&path, &Effects::default()).unwrap();
+        assert!(matches!(streamed.audio, PreparedAudio::Streaming(_)));
+        assert!(
+            (streamed.info.duration_secs - 1.0).abs() < 0.05,
+            "duration {}",
+            streamed.info.duration_secs
+        );
+        assert_eq!(streamed.tempo, 1.0);
+
+        let fx = Effects {
+            gain: 2.0,
+            ..Effects::default()
+        };
+        let rendered = prepare_file(&path, &fx).unwrap();
+        match &rendered.audio {
+            PreparedAudio::Static(data) => assert_eq!(data.frames.len(), 8000),
+            PreparedAudio::Streaming(_) => panic!("active effects must be rendered offline"),
+        }
+        let _ = std::fs::remove_file(path);
     }
 }

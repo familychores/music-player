@@ -271,20 +271,24 @@ fn with_alpha(color: Color32, alpha: f32) -> Color32 {
 /// Paints the overlay card background with the theme's overlay effects.
 fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32, radius: f32) {
     let card = full.shrink(7.0);
-    let radius = radius.clamp(10.0, 32.0);
+    let radius = if theme.overlay.pixel_frame {
+        3.0
+    } else {
+        radius.clamp(10.0, 32.0)
+    };
 
     if theme.overlay.glow {
-        for i in (1..=6).rev() {
-            let spread = i as f32 * 2.0;
+        for i in (1..=8).rev() {
+            let spread = i as f32 * 1.8;
             painter.rect_filled(
                 card.expand(spread),
                 radius + spread,
-                tint(theme.accent, opacity * 0.038),
+                tint(theme.accent, opacity * 0.042),
             );
         }
     }
 
-    let bg_alpha = if theme.overlay.blur { 0.68 } else { 0.94 };
+    let bg_alpha = if theme.overlay.blur { 0.62 } else { 0.94 };
     painter.rect_filled(card, radius, tint(theme.panel_bg, opacity * bg_alpha));
 
     if theme.overlay.blur {
@@ -309,15 +313,21 @@ fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32, radius:
 
     if theme.overlay.neon {
         painter.rect_stroke(
+            card.expand(6.0),
+            radius + 6.0,
+            Stroke::new(7.0_f32, tint(theme.accent, opacity * 0.13)),
+            StrokeKind::Inside,
+        );
+        painter.rect_stroke(
             card.expand(2.0),
             radius + 2.0,
-            Stroke::new(4.0_f32, tint(theme.accent, opacity * 0.35)),
-            StrokeKind::Outside,
+            Stroke::new(4.0_f32, tint(theme.accent, opacity * 0.40)),
+            StrokeKind::Inside,
         );
         painter.rect_stroke(
             card,
             radius,
-            Stroke::new(1.5_f32, tint(theme.accent, opacity)),
+            Stroke::new(1.8_f32, tint(theme.accent, opacity)),
             StrokeKind::Inside,
         );
     } else {
@@ -510,6 +520,9 @@ fn paint_disc(
     icon: TransportIcon,
     icon_color: Color32,
     enabled: bool,
+    theme: &Theme,
+    opacity: f32,
+    primary: bool,
 ) -> bool {
     let sense = if enabled {
         Sense::click()
@@ -520,12 +533,115 @@ fn paint_disc(
     let hovered = resp.hovered() && enabled;
     let center = rect.center();
     let radius = rect.width().min(rect.height()) * 0.5;
-    if hovered {
-        painter.circle_filled(center, radius + 3.0, with_alpha(icon_color, 0.12));
+    let pixel = theme.overlay.pixel_frame;
+    let shape_radius = if pixel { 3.0 } else { radius };
+    let disc = Rect::from_center_size(center, vec2(radius * 2.0, radius * 2.0));
+
+    // Effect halos behind the disc (painted before the disc itself).
+    let weight = if primary {
+        1.0
+    } else if hovered {
+        0.55
+    } else {
+        0.0
+    };
+    if theme.overlay.glow && weight > 0.0 {
+        for (spread, factor) in [(9.0, 0.25), (6.0, 0.45), (3.0, 0.7)] {
+            let halo_color = tint(theme.accent, opacity * 0.20 * weight * factor);
+            let halo = disc.expand(spread);
+            if pixel {
+                painter.rect_filled(halo, shape_radius + spread, halo_color);
+            } else {
+                painter.circle_filled(center, radius + spread, halo_color);
+            }
+        }
     }
-    painter.circle_filled(center, radius, fill);
-    if let Some(stroke) = stroke {
-        painter.circle_stroke(center, radius, stroke);
+    if theme.overlay.neon {
+        let halo = disc.expand(3.5);
+        if pixel {
+            painter.rect_stroke(
+                halo,
+                shape_radius + 3.5,
+                Stroke::new(4.5_f32, tint(theme.accent, opacity * 0.30)),
+                StrokeKind::Inside,
+            );
+        } else {
+            painter.circle_stroke(
+                center,
+                radius + 3.5,
+                Stroke::new(4.5_f32, tint(theme.accent, opacity * 0.30)),
+            );
+        }
+    }
+    if hovered {
+        let halo_color = with_alpha(icon_color, 0.12);
+        if pixel {
+            painter.rect_filled(disc.expand(3.0), shape_radius + 3.0, halo_color);
+        } else {
+            painter.circle_filled(center, radius + 3.0, halo_color);
+        }
+    }
+    if pixel {
+        painter.rect_filled(disc, shape_radius, fill);
+        if let Some(stroke) = stroke {
+            painter.rect_stroke(disc, shape_radius, stroke, StrokeKind::Inside);
+        }
+        // Stepped corner brackets on the disc.
+        let accent = tint(theme.accent, opacity);
+        let px = 2.0;
+        for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+            let top_x = if sx > 0.0 {
+                disc.left()
+            } else {
+                disc.right() - 3.0 * px
+            };
+            let top_y = if sy > 0.0 {
+                disc.top()
+            } else {
+                disc.bottom() - px
+            };
+            let side_x = if sx > 0.0 {
+                disc.left()
+            } else {
+                disc.right() - px
+            };
+            let side_y = if sy > 0.0 {
+                disc.top()
+            } else {
+                disc.bottom() - 3.0 * px
+            };
+            painter.rect_filled(
+                Rect::from_min_size(pos2(top_x, top_y), vec2(3.0 * px, px)),
+                0.0,
+                accent,
+            );
+            painter.rect_filled(
+                Rect::from_min_size(pos2(side_x, side_y), vec2(px, 3.0 * px)),
+                0.0,
+                accent,
+            );
+        }
+    } else {
+        painter.circle_filled(center, radius, fill);
+        if let Some(stroke) = stroke {
+            painter.circle_stroke(center, radius, stroke);
+        }
+    }
+    if theme.overlay.neon {
+        if pixel {
+            painter.rect_stroke(
+                disc,
+                shape_radius,
+                Stroke::new(1.6_f32, tint(theme.accent, opacity * (0.45 + 0.5 * weight))),
+                StrokeKind::Inside,
+            );
+        } else {
+            painter.circle_stroke(
+                center,
+                radius,
+                Stroke::new(1.6_f32, tint(theme.accent, opacity * (0.45 + 0.5 * weight))),
+            );
+        }
     }
     draw_transport_icon(painter, rect.shrink(rect.width() * 0.28), icon, icon_color);
     resp.clicked() && enabled
@@ -606,7 +722,7 @@ fn compact_ui(
     paint_cover(
         &painter,
         cover_rect,
-        9.0,
+        if theme.overlay.pixel_frame { 2.0 } else { 9.0 },
         shared.cover_texture().as_ref(),
         theme,
         opacity,
@@ -679,12 +795,21 @@ fn compact_ui(
             Sense::hover()
         },
     );
-    painter.rect_filled(line, 1.5, tint(theme.progress_track, opacity));
+    let line_radius = if theme.overlay.pixel_frame { 0.5 } else { 1.5 };
+    painter.rect_filled(line, line_radius, tint(theme.progress_track, opacity));
     if frac > 0.0 {
         painter.rect_filled(
             Rect::from_min_size(line.min, vec2(line.width() * frac, line.height())),
-            1.5,
+            line_radius,
             accent,
+        );
+    }
+    if theme.overlay.neon {
+        painter.rect_stroke(
+            line.expand(1.5),
+            line_radius + 1.5,
+            Stroke::new(1.0_f32, tint(theme.accent, opacity * 0.35)),
+            StrokeKind::Inside,
         );
     }
     if has_track && model.duration > 0.0 && (line_resp.clicked() || line_resp.dragged()) {
@@ -715,6 +840,9 @@ fn compact_ui(
         TransportIcon::Prev,
         if has_track { text } else { muted },
         has_track,
+        theme,
+        opacity,
+        false,
     ) {
         send_action(actions, ctx, OverlayAction::Prev);
     }
@@ -732,6 +860,9 @@ fn compact_ui(
         },
         on_accent,
         true,
+        theme,
+        opacity,
+        true,
     ) {
         send_action(actions, ctx, OverlayAction::TogglePlay);
     }
@@ -745,13 +876,26 @@ fn compact_ui(
         TransportIcon::Next,
         if has_track { text } else { muted },
         has_track,
+        theme,
+        opacity,
+        false,
     ) {
         send_action(actions, ctx, OverlayAction::Next);
     }
 
     let close_resp = ui.interact(close_rect, ui.id().with("overlay-close"), Sense::click());
     if close_resp.hovered() {
-        painter.circle_filled(close_rect.center(), 11.0, with_alpha(muted, 0.18));
+        if theme.overlay.pixel_frame {
+            painter.rect_filled(close_rect, 2.0, with_alpha(muted, 0.18));
+            painter.rect_stroke(
+                close_rect,
+                2.0,
+                Stroke::new(1.0_f32, tint(theme.accent, opacity * 0.6)),
+                StrokeKind::Inside,
+            );
+        } else {
+            painter.circle_filled(close_rect.center(), 11.0, with_alpha(muted, 0.18));
+        }
     }
     draw_transport_icon(
         &painter,

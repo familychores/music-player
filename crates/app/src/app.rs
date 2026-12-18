@@ -963,17 +963,17 @@ impl MusicPlayerApp {
                 Ok(prepared) => {
                     let position = self.pending_position.take();
                     let playing = self.pending_playing;
-                    match self.player.play_prepared(&prepared, position, playing) {
+                    let info = prepared.info.clone();
+                    match self.player.play_prepared(prepared, position, playing) {
                         Ok(()) => {
                             self.meta = self
                                 .metas
-                                .get(&prepared.info.path)
+                                .get(&info.path)
                                 .cloned()
-                                .unwrap_or_else(|| TrackMeta::from_path(&prepared.info.path));
-                            self.pending_path = Some(prepared.info.path.clone());
-                            self.durations
-                                .insert(prepared.info.path.clone(), prepared.info.duration_secs);
-                            self.track_info = Some(prepared.info);
+                                .unwrap_or_else(|| TrackMeta::from_path(&info.path));
+                            self.pending_path = Some(info.path.clone());
+                            self.durations.insert(info.path.clone(), info.duration_secs);
+                            self.track_info = Some(info);
                         }
                         Err(error) => {
                             self.notify_error(error.to_string());
@@ -1225,7 +1225,7 @@ impl MusicPlayerApp {
                 &theme,
             )
             .on_hover_text(
-                "Отдельное прозрачное окно поверх всех окон: перетаскивается за заголовок, перерисовывается раз в секунду.",
+                "Компактная капсула сверху по центру поверх всех окон: сквозные клики, непрозрачность, перемотка и управление воспроизведением.",
             );
             if resp.clicked() {
                 self.overlay_config.visible = !self.overlay_config.visible;
@@ -1309,17 +1309,7 @@ impl eframe::App for MusicPlayerApp {
         let weather_active =
             weather::paint(ctx, screen, &theme, self.weather, self.weather_intensity);
 
-        let panel_frame = |alpha: f32| {
-            Frame::new()
-                .fill(crate::theme_ext::c32a(
-                    theme.panel_bg,
-                    alpha * theme.opacity,
-                ))
-                .stroke(Stroke::new(
-                    1.0_f32,
-                    crate::theme_ext::c32a(theme.border, 0.45),
-                ))
-        };
+        let panel_frame = |alpha: f32| ui::panel_frame(&theme, alpha);
 
         egui::SidePanel::right("rail")
             .exact_width(66.0)

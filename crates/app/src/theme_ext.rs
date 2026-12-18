@@ -41,7 +41,12 @@ fn widget_visual(bg: Color32, border: Color32, fg: Color32, corner: CornerRadius
 /// Builds egui visuals from a theme.
 pub fn visuals_for(theme: &Theme) -> Visuals {
     let mut v = Visuals::dark();
-    let radius = CornerRadius::same(theme.radius.round().clamp(0.0, 24.0) as u8);
+    let base_radius = if theme.overlay.pixel_frame {
+        2.0
+    } else {
+        theme.radius
+    };
+    let radius = CornerRadius::same(base_radius.round().clamp(0.0, 24.0) as u8);
     let text = c32(theme.text);
     let muted = c32(theme.text_muted);
     let accent = c32(theme.accent);

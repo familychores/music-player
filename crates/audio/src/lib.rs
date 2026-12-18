@@ -13,8 +13,8 @@ mod bpm;
 mod player;
 
 pub use bpm::{estimate_bpm, estimate_bpm_of};
-pub use effects::{render_effects, Effects, SpeedMode};
-pub use player::{output_devices, prepare_file, Player, PreparedTrack, TrackInfo};
+pub use effects::{render_effects, render_effects_owned, Effects, SpeedMode};
+pub use player::{output_devices, prepare_file, Player, PreparedAudio, PreparedTrack, TrackInfo};
 pub use queue::{is_supported_audio, Queue, SUPPORTED_EXTENSIONS};
 
 use std::fmt;

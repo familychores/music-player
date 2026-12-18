@@ -246,6 +246,55 @@ pub fn render_effects(data: &StaticSoundData, fx: &Effects) -> Result<StaticSoun
     })
 }
 
+/// Applies `fx` to owned kira sound data, avoiding a clone when no effect is
+/// active and using a direct single-pass loop when only gain and/or 8D are
+/// enabled (no tempo/bass/reverb/echo chain needed).
+pub fn render_effects_owned(
+    mut data: StaticSoundData,
+    fx: &Effects,
+) -> Result<StaticSoundData, AudioError> {
+    let fx = fx.clone().sanitized();
+    if !fx.is_active() {
+        return Ok(data);
+    }
+    let direct_only = fx.speed == SpeedMode::Normal && !fx.bass_boost && !fx.reverb && !fx.echo;
+    if !direct_only {
+        return render_effects(&data, &fx);
+    }
+    let gain = if (fx.gain - 1.0).abs() > 0.001 {
+        fx.gain
+    } else {
+        1.0
+    };
+    let apply = |frames: &mut [Frame]| {
+        let sr = f64::from(data.sample_rate.max(1));
+        for (index, frame) in frames.iter_mut().enumerate() {
+            let mut left = frame.left * gain;
+            let mut right = frame.right * gain;
+            if fx.eight_d {
+                let t = index as f64 / sr;
+                let angle = TAU / 8.0 * t;
+                let pan = (angle.sin() * 0.85) as f32;
+                let theta = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
+                let wobble = 0.92 + 0.08 * (2.0 * angle).cos() as f32;
+                let norm = std::f32::consts::SQRT_2 * wobble;
+                left *= theta.cos() * norm;
+                right *= theta.sin() * norm;
+            }
+            *frame = Frame::new(left.clamp(-1.0, 1.0), right.clamp(-1.0, 1.0));
+        }
+    };
+    match std::sync::Arc::get_mut(&mut data.frames) {
+        Some(frames) => apply(frames),
+        None => {
+            let mut frames = data.frames.to_vec();
+            apply(&mut frames);
+            data.frames = frames.into();
+        }
+    }
+    Ok(data)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,6 +391,27 @@ mod tests {
         let out = render_effects(&data, &fx).unwrap();
         assert!(out.frames.len() < data.frames.len(), "{}", out.frames.len());
         assert!(out.frames.len() > data.frames.len() / 2);
+    }
+
+    #[test]
+    fn owned_inactive_is_zero_copy_and_direct_matches_chain() {
+        let data = tone(4000, 8000);
+        let original = data.frames.clone();
+        let out = render_effects_owned(data.clone(), &Effects::default()).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&original, &out.frames));
+
+        let fx = Effects {
+            gain: 1.4,
+            eight_d: true,
+            ..Effects::default()
+        };
+        let chain = render_effects(&data, &fx).unwrap();
+        let direct = render_effects_owned(data, &fx).unwrap();
+        assert_eq!(chain.frames.len(), direct.frames.len());
+        for (a, b) in chain.frames.iter().zip(direct.frames.iter()) {
+            assert!((a.left - b.left).abs() < 1e-4, "{a:?} vs {b:?}");
+            assert!((a.right - b.right).abs() < 1e-4, "{a:?} vs {b:?}");
+        }
     }
 
     #[test]

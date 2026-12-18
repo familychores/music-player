@@ -11,7 +11,8 @@ use crate::background::BgKind;
 use crate::theme_art;
 use crate::theme_ext::{c32, c32a};
 use crate::ui::{
-    card, ghost_button, paint_icon, primary_button, segment_button, slider_row, toggle_tile, Icon,
+    card, fx_radius, ghost_button, paint_fx, paint_icon, paint_pixel_corners, primary_button,
+    segment_button, slider_row, toggle_tile, Icon,
 };
 use crate::weather::Weather;
 
@@ -150,7 +151,9 @@ fn theme_card(
         let uv = crate::ui::cover_uv(preview.size(), texture.size_vec2());
         painter.image(texture.id(), preview, uv, egui::Color32::WHITE);
     } else {
-        // Mini preview of the theme: gradient background, glowing accent orb and glass card.
+        // Mini preview of the theme: gradient background, accent orb and a
+        // glass card that mirrors the theme's own overlay effects.
+        let fx = palette.overlay;
         let mut mesh = Mesh::default();
         mesh.colored_vertex(preview.left_top(), c32(palette.window_bg));
         mesh.colored_vertex(preview.right_top(), c32(palette.window_bg_alt));
@@ -159,16 +162,64 @@ fn theme_card(
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(1, 3, 2);
         painter.add(Shape::mesh(mesh));
+        if fx.glow {
+            let orb = preview.center();
+            for spread in [24.0_f32, 16.0, 10.0] {
+                painter.circle_filled(
+                    orb,
+                    spread,
+                    c32a(palette.accent, if spread > 20.0 { 0.07 } else { 0.13 }),
+                );
+            }
+        }
+        if fx.neon {
+            for k in 0..4 {
+                let t = k as f32 / 4.0;
+                let y = preview.top() + preview.height() * (0.65 + 0.08 * t);
+                painter.line_segment(
+                    [pos2(preview.left(), y), pos2(preview.right(), y)],
+                    Stroke::new(1.0_f32, c32a(palette.accent, 0.15)),
+                );
+            }
+        }
+        if fx.pixel_frame {
+            for i in 0..6u32 {
+                let x = preview.left() + preview.width() * (0.08 + i as f32 * 0.16);
+                painter.rect_filled(
+                    egui::Rect::from_min_size(pos2(x, preview.bottom() - 14.0), vec2(5.0, 5.0)),
+                    0.0,
+                    c32a(palette.accent, 0.22),
+                );
+            }
+        }
         let glass = preview.shrink2(vec2(20.0, 14.0));
-        painter.rect_filled(glass, 8.0, c32a(palette.panel_bg, 0.78));
-        painter.rect_stroke(
-            glass,
-            8.0,
-            Stroke::new(1.0_f32, c32a(palette.border, 0.8)),
-            egui::StrokeKind::Inside,
-        );
+        let glass_r = if fx.pixel_frame { 2.0 } else { 8.0 };
+        let glass_alpha = if fx.blur { 0.55 } else { 0.78 };
+        painter.rect_filled(glass, glass_r, c32a(palette.panel_bg, glass_alpha));
+        let stroke = if fx.neon {
+            Stroke::new(1.5_f32, c32a(palette.accent, 0.9))
+        } else if fx.blur {
+            Stroke::new(1.0_f32, c32a(palette.text, 0.16))
+        } else {
+            Stroke::new(1.0_f32, c32a(palette.border, 0.8))
+        };
+        painter.rect_stroke(glass, glass_r, stroke, egui::StrokeKind::Inside);
+        if fx.blur {
+            painter.line_segment(
+                [
+                    pos2(glass.left() + 8.0, glass.top() + 1.5),
+                    pos2(glass.right() - 8.0, glass.top() + 1.5),
+                ],
+                Stroke::new(1.2_f32, c32a(palette.text, 0.25)),
+            );
+        }
+        if fx.pixel_frame {
+            paint_pixel_corners(painter, glass, &palette, 1.0, 2.0);
+        }
         let orb = preview.center();
-        painter.circle_filled(orb, 15.0, c32a(palette.accent, 0.22));
+        if fx.glow {
+            painter.circle_filled(orb, 15.0, c32a(palette.accent, 0.22));
+        }
         painter.circle_filled(orb, 9.0, c32(palette.accent));
         painter.circle_filled(orb, 3.0, c32(palette.on_accent));
         for (i, color) in [palette.text, palette.text_muted, palette.selection]
@@ -421,21 +472,33 @@ fn weather_card(ui: &mut Ui, option: Weather, active: bool, theme: &Theme) -> eg
     let (rect, response) = ui.allocate_exact_size(vec2(132.0, 74.0), Sense::click());
     let hovered = response.hovered();
     let painter = ui.painter();
+    let radius = fx_radius(theme, 14.0);
+    let idle_alpha = if theme.overlay.blur { 0.32 } else { 0.5 };
     let bg = if active {
         c32a(theme.accent, 0.18)
     } else if hovered {
         c32a(theme.widget_hover, 0.72)
     } else {
-        c32a(theme.widget_bg, 0.5)
+        c32a(theme.widget_bg, idle_alpha)
     };
-    painter.rect_filled(rect, 14.0, bg);
+    painter.rect_filled(rect, radius, bg);
     painter.rect_stroke(
         rect,
-        14.0,
+        radius,
         Stroke::new(
-            if active { 1.6_f32 } else { 1.0_f32 },
+            if active {
+                if theme.overlay.neon {
+                    1.9_f32
+                } else {
+                    1.6_f32
+                }
+            } else {
+                1.0_f32
+            },
             if active {
                 c32(theme.accent)
+            } else if theme.overlay.neon {
+                c32a(theme.accent, 0.45)
             } else {
                 c32a(theme.border, 0.8)
             },
@@ -502,6 +565,14 @@ fn weather_card(ui: &mut Ui, option: Weather, active: bool, theme: &Theme) -> eg
             c32(theme.text_muted)
         },
     );
+    let weight = if active {
+        0.95
+    } else if hovered {
+        0.35
+    } else {
+        0.0
+    };
+    paint_fx(painter, rect, radius, theme, weight);
     response
 }
 
@@ -740,9 +811,11 @@ fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 .color(c32(theme.text)),
         );
         ui.label(
-            RichText::new("Для «просто тёмной» темы всё можно выключить.")
-                .small()
-                .color(c32(theme.text_muted)),
+            RichText::new(
+                "Действуют на карточки, кнопки, фон окна и оверлей. Для «просто тёмной» темы всё выключено.",
+            )
+            .small()
+            .color(c32(theme.text_muted)),
         );
         ui.add_space(8.0);
         let gap = 10.0;
@@ -755,7 +828,7 @@ fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 if toggle_tile(
                     ui,
                     "Свечение",
-                    "мягкий ореол вокруг карточки",
+                    "ореол вокруг карточек и кнопок",
                     &mut effects.glow,
                     theme,
                     Icon::Spark,
@@ -769,7 +842,7 @@ fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 if toggle_tile(
                     ui,
                     "Неон",
-                    "яркая акцентная рамка",
+                    "двойная обводка и сетка на фоне",
                     &mut effects.neon,
                     theme,
                     Icon::Sliders,
@@ -786,7 +859,7 @@ fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 if toggle_tile(
                     ui,
                     "Матовое стекло",
-                    "полупрозрачный фон и блик",
+                    "полупрозрачные панели, блик и дымка",
                     &mut effects.blur,
                     theme,
                     Icon::Overlay,
@@ -800,7 +873,7 @@ fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 if toggle_tile(
                     ui,
                     "Пиксельная рамка",
-                    "уголки в стиле 8-бит",
+                    "ступенчатые уголки и мозаика",
                     &mut effects.pixel_frame,
                     theme,
                     Icon::Expand,

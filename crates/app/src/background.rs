@@ -366,7 +366,11 @@ pub(crate) mod background_decode {
     }
 }
 
-/// Cosmic default background: theme gradient, soft accent glows and stars.
+/// Default theme background. Each overlay effect contributes its own layer:
+/// glow adds accent orbs + stars, frosted glass adds hazy blobs, sheen bands
+/// and frost speckles, neon draws a perspective grid, and the pixel frame
+/// paints a blocky mosaic. With all effects off (the plain "Тёмная" theme)
+/// only the quiet vertical gradient remains.
 fn paint_theme_default(painter: &Painter, rect: Rect, theme: &Theme) {
     paint_vertical_gradient(
         painter,
@@ -374,18 +378,231 @@ fn paint_theme_default(painter: &Painter, rect: Rect, theme: &Theme) {
         c32(theme.window_bg),
         c32(theme.window_bg_alt),
     );
-    // Themes with every overlay effect disabled (e.g. the plain "Тёмная"
-    // theme) get only the quiet vertical gradient — no glow blobs or stars.
-    let fancy =
-        theme.overlay.glow || theme.overlay.blur || theme.overlay.neon || theme.overlay.pixel_frame;
-    if !fancy {
-        return;
-    }
+    let fx = &theme.overlay;
     let dark = luminance(theme.window_bg) < 0.5;
-    let strength = if dark { 0.55 } else { 0.18 };
-    paint_blur_blobs(painter, rect, theme.accent, 260.0, strength);
-    if dark {
-        paint_stars(painter, rect, theme);
+    if fx.glow {
+        let strength = if dark { 0.55 } else { 0.18 };
+        paint_blur_blobs(painter, rect, theme.accent, 260.0, strength);
+        if dark {
+            paint_stars(painter, rect, theme);
+        }
+    }
+    if fx.blur {
+        paint_frosted_backdrop(painter, rect, theme, dark);
+    }
+    if fx.neon {
+        paint_neon_grid(painter, rect, theme, dark);
+    }
+    if fx.pixel_frame {
+        paint_pixel_mosaic(painter, rect, theme, dark);
+    }
+}
+
+/// Deterministic hash in `0.0..1.0` for background pattern placement.
+fn bg_hash(seed: u32, i: u32, k: u32) -> f32 {
+    let mut x = seed
+        .wrapping_add(i.wrapping_mul(0x9E37_79B9))
+        .wrapping_add(k.wrapping_mul(0x85EB_CA6B));
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2C1B_3C6D);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297A_2D39);
+    x ^= x >> 15;
+    (x & 0xFFFF) as f32 / 65_535.0
+}
+
+/// Frosted-glass backdrop: broad hazy coloured blobs, diagonal light bands
+/// and fine frost speckles.
+fn paint_frosted_backdrop(painter: &Painter, rect: Rect, theme: &Theme, dark: bool) {
+    let (w, h) = (rect.width(), rect.height());
+    let blobs = [
+        (0.18, 0.22, 0.55, theme.accent, 0.16),
+        (0.82, 0.16, 0.48, theme.window_bg_alt, 0.55),
+        (0.70, 0.78, 0.62, theme.accent, 0.12),
+        (0.12, 0.84, 0.42, theme.text, 0.05),
+    ];
+    const RINGS: usize = 16;
+    for (fx, fy, fr, color, strength) in blobs {
+        let blob_r = fr * w.min(h) * 1.1;
+        let cx = rect.left() + w * fx;
+        let cy = rect.top() + h * fy;
+        let boost = if dark { 1.0 } else { 0.55 };
+        for i in (0..RINGS).rev() {
+            let f = (i + 1) as f32 / RINGS as f32;
+            let radius = blob_r * f;
+            let alpha = strength * boost * (1.0 - f) * 0.45 + 0.006;
+            painter.circle_filled(pos2(cx, cy), radius, c32a(color, alpha));
+        }
+    }
+    // Diagonal glass sheen bands.
+    let band = c32a(theme.text, if dark { 0.028 } else { 0.05 });
+    for i in 0..3 {
+        let x = rect.left() + w * (0.12 + i as f32 * 0.33);
+        let width = w * 0.09;
+        let skew = h * 0.35;
+        painter.add(egui::Shape::convex_polygon(
+            vec![
+                pos2(x, rect.top()),
+                pos2(x + width, rect.top()),
+                pos2(x + width + skew, rect.bottom()),
+                pos2(x + skew, rect.bottom()),
+            ],
+            band,
+            egui::Stroke::NONE,
+        ));
+    }
+    // Frost speckles: tiny deterministic grains across the pane.
+    let speck = c32a(theme.text, if dark { 0.10 } else { 0.14 });
+    for i in 0..140u32 {
+        let x = rect.left() + bg_hash(0xF20F, i, 1) * w;
+        let y = rect.top() + bg_hash(0xF20F, i, 2) * h;
+        let size = 1.0 + bg_hash(0xF20F, i, 3) * 1.6;
+        painter.rect_filled(
+            Rect::from_min_size(pos2(x, y), vec2(size, size)),
+            0.5,
+            speck,
+        );
+    }
+}
+
+/// Neon backdrop: a perspective grid with a glowing horizon line.
+fn paint_neon_grid(painter: &Painter, rect: Rect, theme: &Theme, dark: bool) {
+    let (w, h) = (rect.width(), rect.height());
+    let boost = if dark { 1.0 } else { 0.55 };
+    let horizon_y = rect.top() + h * 0.52;
+    let vanish_x = rect.center().x;
+    // Horizon glow: stacked translucent bands.
+    for i in 0..6 {
+        let t = i as f32 / 5.0;
+        let y = horizon_y - 34.0 + t * 68.0;
+        let alpha = (0.05 + 0.05 * (1.0 - (t * 2.0 - 1.0).abs())) * boost;
+        painter.line_segment(
+            [pos2(rect.left(), y), pos2(rect.right(), y)],
+            egui::Stroke::new(2.0_f32, c32a(theme.accent, alpha)),
+        );
+    }
+    // Vertical perspective lines converging above the horizon.
+    for i in -10..=10 {
+        let t = i as f32 / 10.0;
+        let top_x = vanish_x + t * w * 0.16;
+        let bottom_x = vanish_x + t * w * 0.95;
+        painter.line_segment(
+            [pos2(top_x, horizon_y), pos2(bottom_x, rect.bottom())],
+            egui::Stroke::new(1.1_f32, c32a(theme.accent, 0.16 * boost)),
+        );
+    }
+    // Horizontal floor lines, spacing growing toward the viewer.
+    for k in 1..=8 {
+        let t = k as f32 / 8.0;
+        let y = horizon_y + (rect.bottom() - horizon_y) * t * t;
+        painter.line_segment(
+            [pos2(rect.left(), y), pos2(rect.right(), y)],
+            egui::Stroke::new(1.0 + 0.6 * t, c32a(theme.accent, (0.10 + 0.10 * t) * boost)),
+        );
+    }
+    // Bright horizon stroke and a few vertical neon beams above it.
+    painter.line_segment(
+        [pos2(rect.left(), horizon_y), pos2(rect.right(), horizon_y)],
+        egui::Stroke::new(2.2_f32, c32a(theme.accent, 0.55 * boost)),
+    );
+    for (fx, alpha) in [(0.20, 0.10), (0.80, 0.08)] {
+        let x = rect.left() + w * fx;
+        painter.rect_filled(
+            Rect::from_min_max(pos2(x - 1.5, rect.top()), pos2(x + 1.5, horizon_y)),
+            1.0,
+            c32a(theme.accent, alpha * boost),
+        );
+    }
+}
+
+/// Pixel-frame backdrop: chunky mosaic tiles, dither cubes and blocky screen
+/// corner brackets.
+fn paint_pixel_mosaic(painter: &Painter, rect: Rect, theme: &Theme, dark: bool) {
+    let (w, h) = (rect.width(), rect.height());
+    let cell = 28.0_f32;
+    let cols = (w / cell).ceil() as u32;
+    let rows = (h / cell).ceil() as u32;
+    let boost = if dark { 1.0 } else { 0.6 };
+    for row in 0..rows {
+        for col in 0..cols {
+            let n = bg_hash(0x51A7, row * 97 + col, 5);
+            if n > 0.90 {
+                let color = if (row + col) % 3 == 0 {
+                    c32a(theme.accent, 0.14 * boost)
+                } else {
+                    c32a(theme.text, 0.055 * boost)
+                };
+                let size = cell * (if n > 0.97 { 0.75 } else { 0.5 });
+                let x = rect.left() + col as f32 * cell + (cell - size) * 0.5;
+                let y = rect.top() + row as f32 * cell + (cell - size) * 0.5;
+                painter.rect_filled(
+                    Rect::from_min_size(pos2(x, y), vec2(size, size)),
+                    0.0,
+                    color,
+                );
+            }
+        }
+    }
+    // Dither dots along the edges.
+    let accent = c32a(theme.accent, 0.35 * boost);
+    let dim = c32a(theme.border, 0.25 * boost);
+    let px = 6.0_f32;
+    for k in 0..12u32 {
+        let t = k as f32 / 12.0;
+        let color = if k % 2 == 0 { accent } else { dim };
+        // Top & bottom edge stair blocks.
+        let x = rect.left() + w * t;
+        painter.rect_filled(
+            Rect::from_min_size(pos2(x, rect.top()), vec2(px, px)),
+            0.0,
+            color,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(
+                pos2(rect.right() - x - px, rect.bottom() - px),
+                vec2(px, px),
+            ),
+            0.0,
+            color,
+        );
+        // Left & right edge blocks.
+        let y = rect.top() + h * t;
+        painter.rect_filled(
+            Rect::from_min_size(pos2(rect.left(), y), vec2(px, px)),
+            0.0,
+            color,
+        );
+        painter.rect_filled(
+            Rect::from_min_size(
+                pos2(rect.right() - px, rect.bottom() - y - px),
+                vec2(px, px),
+            ),
+            0.0,
+            color,
+        );
+    }
+    // Large blocky brackets in the four corners.
+    let big = 14.0_f32;
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        for (ix, iy, iw, ih) in [(0, 0, 5, 1), (0, 0, 1, 5), (1, 1, 2, 1), (1, 1, 1, 2)] {
+            let bw = iw as f32 * big;
+            let bh = ih as f32 * big;
+            let x = if sx > 0.0 {
+                rect.left() + ix as f32 * big
+            } else {
+                rect.right() - ix as f32 * big - bw
+            };
+            let y = if sy > 0.0 {
+                rect.top() + iy as f32 * big
+            } else {
+                rect.bottom() - iy as f32 * big - bh
+            };
+            painter.rect_filled(
+                Rect::from_min_size(pos2(x, y), vec2(bw, bh)),
+                0.0,
+                c32a(theme.accent, 0.45 * boost),
+            );
+        }
     }
 }
 

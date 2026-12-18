@@ -5,6 +5,7 @@ pub mod player;
 pub mod settings;
 pub mod themes;
 
+use egui::epaint::Shadow;
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect,
     Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
@@ -13,15 +14,227 @@ use mp_theme::Theme;
 
 use crate::theme_ext::{c32, c32a};
 
+/// Corner radius adjusted for the pixel-frame effect.
+pub fn fx_radius(theme: &Theme, base: f32) -> f32 {
+    if theme.overlay.pixel_frame {
+        2.0
+    } else {
+        base
+    }
+}
+
+/// Paints the 8-bit corner brackets used by the pixel-frame effect.
+pub fn paint_pixel_corners(painter: &Painter, rect: Rect, theme: &Theme, opacity: f32, px: f32) {
+    let accent = c32a(theme.accent, 0.95 * opacity);
+    let dim = c32a(theme.border, 0.9 * opacity);
+    for (sx, sy) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
+        let block = |ix: i32, iy: i32, iw: i32, ih: i32| -> Rect {
+            let w = iw as f32 * px;
+            let h = ih as f32 * px;
+            let x = if sx > 0.0 {
+                rect.left() + ix as f32 * px
+            } else {
+                rect.right() - ix as f32 * px - w
+            };
+            let y = if sy > 0.0 {
+                rect.top() + iy as f32 * px
+            } else {
+                rect.bottom() - iy as f32 * px - h
+            };
+            Rect::from_min_size(pos2(x, y), vec2(w, h))
+        };
+        painter.rect_filled(block(0, 0, 4, 1), 0.0, accent);
+        painter.rect_filled(block(0, 0, 1, 4), 0.0, accent);
+        painter.rect_filled(block(1, 1, 2, 1), 0.0, dim);
+        painter.rect_filled(block(1, 1, 1, 2), 0.0, dim);
+        painter.rect_filled(block(2, 2, 1, 1), 0.0, accent);
+    }
+}
+
+/// Paints glow / neon / pixel-frame decorations around an arbitrary widget
+/// rectangle. `weight` scales the effect (active/primary controls use 1.0,
+/// resting controls use a small value or 0.0). The rings only draw outside
+/// the widget so content stays crisp.
+pub fn paint_fx(painter: &Painter, rect: Rect, radius: f32, theme: &Theme, weight: f32) {
+    let fx = &theme.overlay;
+    let r = fx_radius(theme, radius);
+    let opacity = theme.opacity;
+    if fx.pixel_frame {
+        paint_pixel_corners(painter, rect, theme, opacity, 2.0);
+    }
+    if fx.glow && weight > 0.0 {
+        let base = 0.20 * weight * opacity;
+        for (spread, factor) in [(10.0, 0.25), (7.0, 0.42), (4.0, 0.62), (1.5, 0.9)] {
+            painter.rect_stroke(
+                rect.expand(spread),
+                r + spread,
+                Stroke::new(2.5_f32, c32a(theme.accent, base * factor)),
+                StrokeKind::Inside,
+            );
+        }
+    }
+    if fx.neon {
+        let alpha = (0.25 + 0.55 * weight) * opacity;
+        painter.rect_stroke(
+            rect.expand(3.0),
+            r + 3.0,
+            Stroke::new(4.5_f32, c32a(theme.accent, alpha * 0.35)),
+            StrokeKind::Inside,
+        );
+        painter.rect_stroke(
+            rect,
+            r,
+            Stroke::new(
+                if weight > 0.5 { 1.8_f32 } else { 1.2_f32 },
+                c32a(theme.accent, alpha),
+            ),
+            StrokeKind::Inside,
+        );
+    }
+}
+
+/// Translucent rounded card used for all content blocks. Every overlay effect
+/// is applied here: glow adds an accent halo, frosted glass lowers the fill
+/// opacity and adds a top sheen, neon draws a bright double outline, pixel
+/// frame switches to square corners with stepped corner brackets.
+pub struct Card {
+    theme: Theme,
+    inner_margin: Margin,
+    alpha: f32,
+}
+
+impl Card {
+    pub fn show<R>(
+        self,
+        ui: &mut Ui,
+        add_contents: impl FnOnce(&mut Ui) -> R,
+    ) -> egui::InnerResponse<R> {
+        let theme = self.theme;
+        let fx = theme.overlay;
+        let radius = fx_radius(&theme, theme.radius.clamp(6.0, 26.0));
+        let mut fill_alpha = self.alpha;
+        if fx.blur {
+            fill_alpha *= 0.70;
+        } else if fx.pixel_frame {
+            fill_alpha = (fill_alpha + 0.12).min(1.0);
+        }
+        let stroke = if fx.neon {
+            Stroke::new(1.8_f32, c32a(theme.accent, 0.92))
+        } else if fx.blur {
+            Stroke::new(1.0_f32, c32a(theme.text, 0.14))
+        } else {
+            Stroke::new(1.0_f32, c32a(theme.border, 0.65))
+        };
+        let mut frame = Frame::new()
+            .fill(c32a(theme.panel_bg, fill_alpha * theme.opacity))
+            .stroke(stroke)
+            .corner_radius(CornerRadius::same(radius.round() as u8))
+            .inner_margin(self.inner_margin);
+        if fx.glow || fx.neon || fx.blur {
+            let shadow = if fx.glow {
+                Shadow {
+                    offset: [0, 0],
+                    blur: 28,
+                    spread: if fx.neon { 3 } else { 2 },
+                    color: c32a(
+                        theme.accent,
+                        if fx.neon { 0.42 } else { 0.30 } * theme.opacity,
+                    ),
+                }
+            } else if fx.neon {
+                Shadow {
+                    offset: [0, 0],
+                    blur: 18,
+                    spread: 3,
+                    color: c32a(theme.accent, 0.30 * theme.opacity),
+                }
+            } else {
+                Shadow {
+                    offset: [0, 6],
+                    blur: 30,
+                    spread: 0,
+                    color: Color32::from_black_alpha((90.0 * theme.opacity) as u8),
+                }
+            };
+            frame = frame.shadow(shadow);
+        }
+        let response = frame.show(ui, add_contents);
+        let rect = response.response.rect;
+        let painter = ui.painter().with_clip_rect(ui.clip_rect().expand(48.0));
+        if fx.blur {
+            // Frosted glass: a soft sheen along the top edge and a light inner rim.
+            let top_line = Rect::from_min_max(
+                pos2(rect.left() + radius + 8.0, rect.top() + 1.2),
+                pos2(rect.right() - radius - 8.0, rect.top() + 2.8),
+            );
+            painter.rect_filled(top_line, 0.8, c32a(theme.text, 0.22 * theme.opacity));
+            painter.rect_stroke(
+                rect.shrink(1.0),
+                (radius - 1.0).max(0.0),
+                Stroke::new(1.0_f32, c32a(theme.text, 0.07 * theme.opacity)),
+                StrokeKind::Inside,
+            );
+        }
+        if fx.neon {
+            painter.rect_stroke(
+                rect.expand(3.5),
+                radius + 3.5,
+                Stroke::new(5.5_f32, c32a(theme.accent, 0.16 * theme.opacity)),
+                StrokeKind::Inside,
+            );
+        }
+        if fx.pixel_frame {
+            paint_pixel_corners(&painter, rect, &theme, theme.opacity, 3.0);
+        }
+        response
+    }
+}
+
+/// Frame for the large chrome panels (playlist sidebar, mini player, rail).
+/// Glow/neon add an accent halo and outline, frosted glass lowers the fill
+/// opacity and adds a dark drop shadow, pixel frame squares the corners.
+pub fn panel_frame(theme: &Theme, alpha: f32) -> Frame {
+    let fx = theme.overlay;
+    let fill_alpha = if fx.blur { alpha * 0.72 } else { alpha };
+    let stroke = if fx.neon {
+        Stroke::new(1.6_f32, c32a(theme.accent, 0.85))
+    } else if fx.blur {
+        Stroke::new(1.0_f32, c32a(theme.text, 0.10))
+    } else {
+        Stroke::new(1.0_f32, c32a(theme.border, 0.45))
+    };
+    let mut frame = Frame::new()
+        .fill(c32a(theme.panel_bg, fill_alpha * theme.opacity))
+        .stroke(stroke)
+        .corner_radius(0.0);
+    if fx.glow || fx.neon {
+        frame = frame.shadow(Shadow {
+            offset: [0, 0],
+            blur: if fx.neon { 20 } else { 24 },
+            spread: if fx.neon { 2 } else { 1 },
+            color: c32a(
+                theme.accent,
+                if fx.neon { 0.34 } else { 0.18 } * theme.opacity,
+            ),
+        });
+    } else if fx.blur {
+        frame = frame.shadow(Shadow {
+            offset: [0, 4],
+            blur: 26,
+            spread: 0,
+            color: Color32::from_black_alpha((80.0 * theme.opacity) as u8),
+        });
+    }
+    frame
+}
+
 /// Translucent rounded "glass" card used for all content blocks.
-pub fn card(theme: &Theme) -> Frame {
-    Frame::new()
-        .fill(c32a(theme.panel_bg, 0.72 * theme.opacity))
-        .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.65)))
-        .corner_radius(CornerRadius::same(
-            theme.radius.round().clamp(6.0, 26.0) as u8
-        ))
-        .inner_margin(Margin::same(18))
+pub fn card(theme: &Theme) -> Card {
+    Card {
+        theme: theme.clone(),
+        inner_margin: Margin::same(18),
+        alpha: 0.72,
+    }
 }
 
 /// Formats seconds as `m:ss` (or `h:mm:ss` for long tracks).
@@ -312,7 +525,8 @@ pub fn icon_button(
     let pressed = resp.is_pointer_button_down_on() && enabled;
     let painter = ui.painter();
     let center = rect.center();
-    let radius = size / 2.0;
+    let pixel = theme.overlay.pixel_frame;
+    let radius = if pixel { 4.0 } else { size / 2.0 };
 
     let (bg, border, fg) = if primary {
         let bg = if !enabled {
@@ -327,35 +541,60 @@ pub fn icon_button(
         let fg = c32a(theme.on_accent, if enabled { 1.0 } else { 0.6 });
         (bg, None, fg)
     } else {
+        let idle_alpha = if theme.overlay.blur { 0.55 } else { 0.78 };
         let bg = if !enabled {
-            c32a(theme.widget_bg, 0.45)
+            c32a(theme.widget_bg, 0.35)
         } else if pressed {
             c32a(theme.accent, 0.32)
         } else if hovered {
             c32a(theme.widget_hover, 0.95)
         } else {
-            c32a(theme.widget_bg, 0.78)
+            c32a(theme.widget_bg, idle_alpha)
         };
         let fg = if enabled {
             c32(theme.text)
         } else {
             c32a(theme.text_muted, 0.5)
         };
-        (bg, Some(Stroke::new(1.0_f32, c32a(theme.border, 0.8))), fg)
+        let stroke = if theme.overlay.neon {
+            Stroke::new(
+                1.3_f32,
+                c32a(theme.accent, if hovered { 0.9 } else { 0.55 }),
+            )
+        } else {
+            Stroke::new(1.0_f32, c32a(theme.border, 0.8))
+        };
+        (bg, Some(stroke), fg)
     };
 
-    if primary && enabled {
+    if primary && enabled && !pixel {
         painter.circle_filled(
             center,
             radius + if hovered { 7.0 } else { 5.0 },
             c32a(theme.accent, if hovered { 0.22 } else { 0.12 }),
         );
     }
-    painter.circle_filled(center, radius, bg);
-    if let Some(border) = border {
-        painter.circle_stroke(center, (radius - 0.5).max(0.0), border);
+    if pixel {
+        let shape = rect.shrink(1.0);
+        painter.rect_filled(shape, radius, bg);
+        if let Some(border) = border {
+            painter.rect_stroke(shape, radius, border, StrokeKind::Inside);
+        }
+    } else {
+        painter.circle_filled(center, radius, bg);
+        if let Some(border) = border {
+            painter.circle_stroke(center, (radius - 0.5).max(0.0), border);
+        }
     }
     paint_icon(painter, rect.shrink(size * 0.25), icon, fg);
+    let weight = if primary && enabled {
+        1.0
+    } else if hovered {
+        0.55
+    } else {
+        0.0
+    };
+    paint_fx(painter, rect, radius, theme, weight);
     resp
 }
 
@@ -364,18 +603,25 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, theme: &T
     let (rect, resp) = ui.allocate_exact_size(vec2(52.0, 54.0), Sense::click());
     let painter = ui.painter();
     let hovered = resp.hovered();
+    let pixel = theme.overlay.pixel_frame;
+    let radius = fx_radius(theme, 14.0);
     if active {
-        painter.rect_filled(rect, 14.0, c32a(theme.accent, 0.16));
-        painter.rect_stroke(
-            rect,
-            14.0,
-            Stroke::new(1.0_f32, c32a(theme.accent, 0.55)),
-            StrokeKind::Inside,
-        );
+        let bg_alpha = if theme.overlay.blur { 0.12 } else { 0.16 };
+        painter.rect_filled(rect, radius, c32a(theme.accent, bg_alpha));
+        let (w, color) = if theme.overlay.neon {
+            (1.8_f32, c32a(theme.accent, 0.95))
+        } else {
+            (1.0_f32, c32a(theme.accent, 0.55))
+        };
+        painter.rect_stroke(rect, radius, Stroke::new(w, color), StrokeKind::Inside);
         let bar = Rect::from_center_size(pos2(rect.left() + 1.5, rect.center().y), vec2(3.0, 24.0));
-        painter.rect_filled(bar, 2.0, c32(theme.accent));
+        if pixel {
+            painter.rect_filled(bar, 0.0, c32(theme.accent));
+        } else {
+            painter.rect_filled(bar, 2.0, c32(theme.accent));
+        }
     } else if hovered {
-        painter.rect_filled(rect, 14.0, c32a(theme.widget_hover, 0.75));
+        painter.rect_filled(rect, radius, c32a(theme.widget_hover, 0.75));
     }
     let color = if active {
         c32(theme.accent)
@@ -394,6 +640,14 @@ pub fn rail_button(ui: &mut Ui, icon: Icon, label: &str, active: bool, theme: &T
         FontId::proportional(9.5),
         color,
     );
+    let weight = if active {
+        0.9
+    } else if hovered {
+        0.35
+    } else {
+        0.0
+    };
+    paint_fx(painter, rect, radius, theme, weight);
     resp
 }
 
@@ -531,22 +785,38 @@ pub fn sized_button(
 
 /// Pill-like button for sub-tabs (e.g. "Все темы" / "Фон окна").
 pub fn segment_button(ui: &mut Ui, text: &str, active: bool, theme: &Theme) -> Response {
-    let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 16.0) as u8);
+    let radius = fx_radius(theme, theme.radius.round().clamp(6.0, 16.0));
+    let corner = CornerRadius::same(radius.round() as u8);
     let button = if active {
         egui::Button::new(RichText::new(text).strong().color(c32(theme.on_accent)))
             .fill(c32(theme.accent))
             .stroke(Stroke::NONE)
     } else {
+        let fill = if theme.overlay.blur { 0.38 } else { 0.55 };
+        let stroke = if theme.overlay.neon {
+            Stroke::new(1.2_f32, c32a(theme.accent, 0.55))
+        } else {
+            Stroke::new(1.0_f32, c32a(theme.border, 0.6))
+        };
         egui::Button::new(RichText::new(text).color(c32(theme.text_muted)))
-            .fill(c32a(theme.widget_bg, 0.55))
-            .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.6)))
+            .fill(c32a(theme.widget_bg, fill))
+            .stroke(stroke)
     };
-    ui.add(button.corner_radius(radius).min_size(vec2(0.0, 30.0)))
+    let resp = ui.add(button.corner_radius(corner).min_size(vec2(0.0, 30.0)));
+    let weight = if active {
+        0.9
+    } else if resp.hovered() {
+        0.35
+    } else {
+        0.1
+    };
+    paint_fx(ui.painter(), resp.rect, radius, theme, weight);
+    resp
 }
 
 /// Accent-colored primary button.
 pub fn primary_button(ui: &mut Ui, text: &str, theme: &Theme) -> Response {
-    let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 20.0) as u8);
+    let radius = fx_radius(theme, theme.radius.round().clamp(6.0, 20.0));
     let button = egui::Button::new(
         egui::RichText::new(text)
             .strong()
@@ -554,26 +824,44 @@ pub fn primary_button(ui: &mut Ui, text: &str, theme: &Theme) -> Response {
     )
     .fill(c32(theme.accent))
     .stroke(Stroke::NONE)
-    .corner_radius(radius);
-    ui.add(button)
+    .corner_radius(CornerRadius::same(radius.round() as u8));
+    let resp = ui.add(button);
+    paint_fx(ui.painter(), resp.rect, radius, theme, 1.0);
+    resp
 }
 
 /// Outlined secondary button.
 pub fn ghost_button(ui: &mut Ui, text: &str, theme: &Theme) -> Response {
-    let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 20.0) as u8);
+    let radius = fx_radius(theme, theme.radius.round().clamp(6.0, 20.0));
+    let fill = if theme.overlay.blur { 0.52 } else { 0.72 };
+    let stroke = if theme.overlay.neon {
+        Stroke::new(1.3_f32, c32a(theme.accent, 0.7))
+    } else {
+        Stroke::new(1.0_f32, c32a(theme.border, 0.85))
+    };
     let button = egui::Button::new(egui::RichText::new(text).color(c32(theme.text)))
-        .fill(c32a(theme.widget_bg, 0.72))
-        .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.85)))
-        .corner_radius(radius);
-    ui.add(button)
+        .fill(c32a(theme.widget_bg, fill))
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(radius.round() as u8));
+    let resp = ui.add(button);
+    let weight = if resp.hovered() { 0.65 } else { 0.25 };
+    paint_fx(ui.painter(), resp.rect, radius, theme, weight);
+    resp
 }
 
 /// Small rounded label ("chip").
 pub fn chip(ui: &mut Ui, text: &str, theme: &Theme) {
-    Frame::new()
-        .fill(c32a(theme.widget_bg, 0.92))
-        .stroke(Stroke::new(1.0_f32, c32a(theme.accent, 0.5)))
-        .corner_radius(8.0)
+    let radius = fx_radius(theme, 8.0);
+    let fill = if theme.overlay.blur { 0.65 } else { 0.92 };
+    let stroke = if theme.overlay.neon {
+        Stroke::new(1.3_f32, c32a(theme.accent, 0.9))
+    } else {
+        Stroke::new(1.0_f32, c32a(theme.accent, 0.5))
+    };
+    let resp = Frame::new()
+        .fill(c32a(theme.widget_bg, fill))
+        .stroke(stroke)
+        .corner_radius(CornerRadius::same(radius.round() as u8))
         .inner_margin(Margin::symmetric(8, 2))
         .show(ui, |ui| {
             ui.label(
@@ -583,6 +871,7 @@ pub fn chip(ui: &mut Ui, text: &str, theme: &Theme) {
                     .color(c32(theme.accent)),
             );
         });
+    paint_fx(ui.painter(), resp.response.rect, radius, theme, 0.3);
 }
 
 /// Draws a cover thumbnail inside `rect` (rounded). Without a texture it
@@ -668,7 +957,13 @@ pub fn themed_slider(
         pos2(rect.left() + 6.0, cy - track_h / 2.0),
         pos2(rect.right() - 6.0, cy + track_h / 2.0),
     );
-    painter.rect_filled(track, track_h / 2.0, c32a(theme.progress_track, 0.95));
+    let track_radius = if theme.overlay.pixel_frame {
+        0.5
+    } else {
+        track_h / 2.0
+    };
+    let track_alpha = if theme.overlay.blur { 0.78 } else { 0.95 };
+    painter.rect_filled(track, track_radius, c32a(theme.progress_track, track_alpha));
     if frac > 0.0 {
         let fill = Rect::from_min_size(
             track.min,
@@ -686,6 +981,17 @@ pub fn themed_slider(
         mesh.add_triangle(1, 3, 2);
         painter.add(Shape::mesh(mesh));
     }
+    if theme.overlay.neon {
+        painter.rect_stroke(
+            track,
+            track_radius,
+            Stroke::new(
+                1.4_f32,
+                c32a(theme.accent, if hovered { 0.95 } else { 0.6 }),
+            ),
+            StrokeKind::Inside,
+        );
+    }
     // Tick marks along the track.
     for i in 0..=4 {
         let x = track.left() + track.width() * i as f32 / 4.0;
@@ -694,13 +1000,31 @@ pub fn themed_slider(
     }
     let knob_x = track.left() + track.width() * frac;
     let knob_c = pos2(knob_x, cy);
-    painter.circle_filled(
-        knob_c,
-        if hovered { 12.0 } else { 9.0 },
-        c32a(theme.accent, if hovered { 0.28 } else { 0.16 }),
-    );
-    painter.circle_filled(knob_c, if hovered { 7.0 } else { 6.0 }, c32(theme.text));
-    painter.circle_filled(knob_c, 2.2, c32(theme.accent));
+    let halo = if hovered { 12.0 } else { 9.0 };
+    let halo_alpha = if hovered { 0.28 } else { 0.16 };
+    let knob_r = if hovered { 7.0 } else { 6.0 };
+    if theme.overlay.pixel_frame {
+        let halo_rect = Rect::from_center_size(knob_c, vec2(halo * 2.0, halo * 2.0));
+        painter.rect_filled(halo_rect, 1.0, c32a(theme.accent, halo_alpha));
+        let knob = Rect::from_center_size(knob_c, vec2(knob_r * 2.0, knob_r * 2.0));
+        painter.rect_filled(knob, 1.0, c32(theme.text));
+        painter.rect_filled(
+            Rect::from_center_size(knob_c, vec2(4.0, 4.0)),
+            0.0,
+            c32(theme.accent),
+        );
+    } else {
+        painter.circle_filled(knob_c, halo, c32a(theme.accent, halo_alpha));
+        if theme.overlay.glow {
+            painter.circle_filled(
+                knob_c,
+                halo + if hovered { 6.0 } else { 4.0 },
+                c32a(theme.accent, if hovered { 0.12 } else { 0.07 }),
+            );
+        }
+        painter.circle_filled(knob_c, knob_r, c32(theme.text));
+        painter.circle_filled(knob_c, 2.2, c32(theme.accent));
+    }
     response
 }
 
@@ -765,21 +1089,36 @@ pub fn toggle_tile(
     let active = *value;
     let hovered = response.hovered();
     let painter = ui.painter();
+    let pixel = theme.overlay.pixel_frame;
+    let radius = fx_radius(theme, 14.0);
+    let idle_alpha = if theme.overlay.blur { 0.32 } else { 0.45 };
     let bg = if active {
-        c32a(theme.accent, 0.15)
+        c32a(theme.accent, if theme.overlay.blur { 0.12 } else { 0.15 })
     } else if hovered {
         c32a(theme.widget_hover, 0.7)
     } else {
-        c32a(theme.widget_bg, 0.45)
+        c32a(theme.widget_bg, idle_alpha)
     };
-    painter.rect_filled(rect, 14.0, bg);
+    painter.rect_filled(rect, radius, bg);
     painter.rect_stroke(
         rect,
-        14.0,
+        radius,
         Stroke::new(
-            if active { 1.5_f32 } else { 1.0_f32 },
             if active {
-                c32a(theme.accent, 0.85)
+                if theme.overlay.neon {
+                    1.8_f32
+                } else {
+                    1.5_f32
+                }
+            } else {
+                1.0_f32
+            },
+            if active {
+                if theme.overlay.neon {
+                    c32(theme.accent)
+                } else {
+                    c32a(theme.accent, 0.85)
+                }
             } else {
                 c32a(theme.border, 0.75)
             },
@@ -788,10 +1127,11 @@ pub fn toggle_tile(
     );
 
     // Icon badge.
+    let badge_radius = fx_radius(theme, 11.0);
     let badge = Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(38.0, 38.0));
     painter.rect_filled(
         badge,
-        11.0,
+        badge_radius,
         if active {
             c32a(theme.accent, 0.24)
         } else {
@@ -810,11 +1150,12 @@ pub fn toggle_tile(
     );
 
     // Switch on the right.
+    let switch_radius = if pixel { 2.0 } else { 9.0 };
     let switch =
         Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(32.0, 18.0));
     painter.rect_filled(
         switch,
-        9.0,
+        switch_radius,
         if active {
             c32(theme.accent)
         } else {
@@ -823,7 +1164,7 @@ pub fn toggle_tile(
     );
     painter.rect_stroke(
         switch,
-        9.0,
+        switch_radius,
         Stroke::new(1.0_f32, c32a(theme.border, if active { 0.0 } else { 0.8 })),
         StrokeKind::Inside,
     );
@@ -832,15 +1173,20 @@ pub fn toggle_tile(
     } else {
         switch.left() + 9.0
     };
-    painter.circle_filled(
-        pos2(knob_x, switch.center().y),
-        6.5,
-        if active {
-            c32(theme.on_accent)
-        } else {
-            c32(theme.text_muted)
-        },
-    );
+    let knob_color = if active {
+        c32(theme.on_accent)
+    } else {
+        c32(theme.text_muted)
+    };
+    if pixel {
+        painter.rect_filled(
+            Rect::from_center_size(pos2(knob_x, switch.center().y), vec2(12.0, 12.0)),
+            1.0,
+            knob_color,
+        );
+    } else {
+        painter.circle_filled(pos2(knob_x, switch.center().y), 6.5, knob_color);
+    }
     paint_icon(
         painter,
         Rect::from_center_size(pos2(knob_x, switch.center().y), vec2(8.0, 8.0)),
@@ -856,11 +1202,11 @@ pub fn toggle_tile(
     let text_x = badge.right() + 10.0;
     let text_right = switch.left() - 8.0;
     let text_w = (text_right - text_x).max(10.0);
-    let painter = ui.painter().with_clip_rect(Rect::from_min_max(
+    let clipped = ui.painter().with_clip_rect(Rect::from_min_max(
         pos2(text_x, rect.top()),
         pos2(text_x + text_w, rect.bottom()),
     ));
-    painter.text(
+    clipped.text(
         pos2(text_x, rect.center().y - 9.0),
         Align2::LEFT_CENTER,
         title,
@@ -877,7 +1223,7 @@ pub fn toggle_tile(
         } else {
             subtitle.to_string()
         };
-        painter.text(
+        clipped.text(
             pos2(text_x, rect.center().y + 9.0),
             Align2::LEFT_CENTER,
             short,
@@ -885,6 +1231,14 @@ pub fn toggle_tile(
             c32(theme.text_muted),
         );
     }
+    let weight = if active {
+        0.95
+    } else if hovered {
+        0.35
+    } else {
+        0.0
+    };
+    paint_fx(ui.painter(), rect, radius, theme, weight);
     response
 }
 
@@ -901,21 +1255,33 @@ pub fn preset_tile(
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     let hovered = response.hovered();
     let painter = ui.painter();
+    let radius = fx_radius(theme, 13.0);
+    let idle_alpha = if theme.overlay.blur { 0.34 } else { 0.5 };
     let bg = if active {
-        c32a(theme.accent, 0.18)
+        c32a(theme.accent, if theme.overlay.blur { 0.14 } else { 0.18 })
     } else if hovered {
         c32a(theme.widget_hover, 0.75)
     } else {
-        c32a(theme.widget_bg, 0.5)
+        c32a(theme.widget_bg, idle_alpha)
     };
-    painter.rect_filled(rect, 13.0, bg);
+    painter.rect_filled(rect, radius, bg);
     painter.rect_stroke(
         rect,
-        13.0,
+        radius,
         Stroke::new(
-            if active { 1.6_f32 } else { 1.0_f32 },
+            if active {
+                if theme.overlay.neon {
+                    1.9_f32
+                } else {
+                    1.6_f32
+                }
+            } else {
+                1.0_f32
+            },
             if active {
                 c32(theme.accent)
+            } else if theme.overlay.neon {
+                c32a(theme.accent, 0.45)
             } else {
                 c32a(theme.border, 0.75)
             },
@@ -924,7 +1290,12 @@ pub fn preset_tile(
     );
     if active {
         let check = pos2(rect.right() - 14.0, rect.top() + 14.0);
-        painter.circle_filled(check, 7.0, c32(theme.accent));
+        if theme.overlay.pixel_frame {
+            let badge = Rect::from_center_size(check, vec2(14.0, 14.0));
+            painter.rect_filled(badge, 1.0, c32(theme.accent));
+        } else {
+            painter.circle_filled(check, 7.0, c32(theme.accent));
+        }
         paint_icon(
             painter,
             Rect::from_center_size(check, vec2(9.0, 9.0)),
@@ -940,6 +1311,14 @@ pub fn preset_tile(
             FontId::proportional(13.0),
             c32(theme.text),
         );
+        let weight = if active {
+            0.95
+        } else if hovered {
+            0.35
+        } else {
+            0.0
+        };
+        paint_fx(painter, rect, radius, theme, weight);
         return response;
     }
     painter.text(
@@ -968,6 +1347,14 @@ pub fn preset_tile(
             c32(theme.text_muted)
         },
     );
+    let weight = if active {
+        0.95
+    } else if hovered {
+        0.35
+    } else {
+        0.0
+    };
+    paint_fx(painter, rect, radius, theme, weight);
     response
 }
 
