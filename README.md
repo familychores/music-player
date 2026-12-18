@@ -2,7 +2,7 @@
   <img src="packaging/music-player.png" width="128" alt="Music Player icon">
 </p>
 
-<h1 align="center">Music Player</h1>
+<h1 align="center">Super Femboy Music Player</h1>
 
 <p align="center">
   Нативный музыкальный проигрыватель для Linux на Rust (eframe/egui + kira):<br>
