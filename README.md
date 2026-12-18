@@ -261,19 +261,4 @@ packaging/  — desktop-файл, SVG/PNG-иконки, PKGBUILD, RPM spec, ск
 .github/    — workflow релизной сборки
 ```
 
-## Авторство ресурсов
 
-Фото для темы «Вьетнамская свинка»: **«Lợn ỉ»** (взрослая толстая вьетнамская свинья),
-автор Hector Garcia, лицензия
-[CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), источник —
-[Wikimedia Commons](https://commons.wikimedia.org/wiki/File:L%C6%A1n_%E1%BB%89.jpg).
-Файл `crates/app/assets/vietnam-pig.jpg` масштабирован и пережат без изменения содержания;
-сам файл распространяется на условиях CC BY-SA 2.0.
-
-Иконка приложения (`packaging/music-player.svg`) нарисована вручную и распространяется под
-лицензией проекта.
-
-## Лицензия
-
-Проект распространяется под лицензией `MIT OR Apache-2.0` на ваш выбор. Тексты лицензий:
-[`LICENSE`](LICENSE) (MIT) и [`LICENSE-APACHE`](LICENSE-APACHE) (Apache-2.0).
