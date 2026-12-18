@@ -374,6 +374,13 @@ fn paint_theme_default(painter: &Painter, rect: Rect, theme: &Theme) {
         c32(theme.window_bg),
         c32(theme.window_bg_alt),
     );
+    // Themes with every overlay effect disabled (e.g. the plain "Тёмная"
+    // theme) get only the quiet vertical gradient — no glow blobs or stars.
+    let fancy =
+        theme.overlay.glow || theme.overlay.blur || theme.overlay.neon || theme.overlay.pixel_frame;
+    if !fancy {
+        return;
+    }
     let dark = luminance(theme.window_bg) < 0.5;
     let strength = if dark { 0.55 } else { 0.18 };
     paint_blur_blobs(painter, rect, theme.accent, 260.0, strength);

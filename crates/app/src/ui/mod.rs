@@ -7,7 +7,7 @@ pub mod themes;
 
 use egui::{
     pos2, vec2, Align2, Color32, CornerRadius, FontId, Frame, Margin, Painter, Pos2, Rect,
-    Response, Sense, Shape, Stroke, StrokeKind, Ui,
+    Response, RichText, Sense, Shape, Stroke, StrokeKind, Ui,
 };
 use mp_theme::Theme;
 
@@ -54,6 +54,12 @@ pub enum Icon {
     Close,
     Music,
     Expand,
+    Bass,
+    Reverb,
+    Echo,
+    Orbit,
+    Spark,
+    Check,
 }
 
 /// Paints `icon` centered inside `rect` using `color`.
@@ -220,6 +226,69 @@ pub fn paint_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             line((-0.28, 0.28), (0.28, -0.28));
             poly(&[(0.04, -0.28), (0.28, -0.28), (0.28, -0.04)]);
             poly(&[(-0.04, 0.28), (-0.28, 0.28), (-0.28, 0.04)]);
+        }
+        Icon::Bass => {
+            for (x, h) in [(-0.30, 0.50), (-0.10, 0.78), (0.10, 0.60), (0.30, 0.36)] {
+                let r = Rect::from_center_size(
+                    pos2(c.x + x * s, c.y + (0.30 - h * 0.5) * s),
+                    vec2(s * 0.11, h * s),
+                );
+                painter.rect_filled(r, s * 0.05, color);
+            }
+        }
+        Icon::Reverb => {
+            for radius in [0.18, 0.32, 0.44] {
+                let pts: Vec<Pos2> = (-5..=5)
+                    .map(|i| {
+                        let a = -0.8 + (i as f32 / 5.0) * 1.6;
+                        pos2(
+                            c.x - s * 0.20 + radius * s * a.cos(),
+                            c.y + radius * s * a.sin(),
+                        )
+                    })
+                    .collect();
+                painter.add(Shape::line(pts, stroke));
+            }
+        }
+        Icon::Echo => {
+            painter.circle_stroke(c + vec2(-s * 0.12, 0.0), s * 0.26, stroke);
+            let c2 = c + vec2(s * 0.14, 0.0);
+            let pts: Vec<Pos2> = (0..=20)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 20.0;
+                    pos2(c2.x + s * 0.26 * a.cos(), c2.y + s * 0.26 * a.sin())
+                })
+                .collect();
+            let stroke2 = Stroke::new((s * 0.08).max(1.2), color);
+            painter.add(Shape::line(pts, stroke2));
+        }
+        Icon::Orbit => {
+            painter.circle_stroke(c, s * 0.14, stroke);
+            let pts: Vec<Pos2> = (0..=24)
+                .map(|i| {
+                    let a = std::f32::consts::TAU * i as f32 / 24.0;
+                    pos2(c.x + s * 0.38 * a.cos(), c.y + s * 0.22 * a.sin())
+                })
+                .collect();
+            painter.add(Shape::line(pts, Stroke::new((s * 0.07).max(1.2), color)));
+            painter.circle_filled(pos2(c.x + s * 0.38, c.y), s * 0.085, color);
+        }
+        Icon::Spark => {
+            for (dx, dy) in [(0.0, 0.0), (0.28, -0.24), (-0.26, 0.22)] {
+                let r = if dx == 0.0 { 0.16 } else { 0.08 };
+                let cc = pos2(c.x + dx * s, c.y + dy * s);
+                for k in 0..4 {
+                    let a = k as f32 * std::f32::consts::FRAC_PI_2;
+                    let dir = vec2(a.cos(), a.sin());
+                    painter.line_segment(
+                        [cc - dir * s * r, cc + dir * s * r],
+                        Stroke::new((s * 0.06).max(1.2), color),
+                    );
+                }
+            }
+        }
+        Icon::Check => {
+            poly(&[(-0.30, 0.02), (-0.08, 0.24), (0.32, -0.22)]);
         }
     }
 }
@@ -414,6 +483,67 @@ pub fn wave_seek_bar(ui: &mut Ui, position: f64, duration: f64, theme: &Theme) -
     })
 }
 
+/// Centered horizontal row whose children add up to `total_width`.
+/// `gap` is applied between the children; the row is centered accurately
+/// regardless of the surrounding (possibly vertically centered) layout.
+pub fn centered_row<R>(
+    ui: &mut Ui,
+    total_width: f32,
+    height: f32,
+    gap: f32,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> R {
+    let available = ui.available_width();
+    let pad = ((available - total_width) * 0.5 - gap).max(0.0);
+    ui.allocate_ui_with_layout(
+        vec2(available, height),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space(pad);
+            add(ui)
+        },
+    )
+    .inner
+}
+
+/// Button with a fixed minimum size so rows of actions line up evenly.
+pub fn sized_button(
+    ui: &mut Ui,
+    text: &str,
+    theme: &Theme,
+    primary: bool,
+    width: f32,
+    height: f32,
+) -> Response {
+    let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 20.0) as u8);
+    let button = if primary {
+        egui::Button::new(RichText::new(text).strong().color(c32(theme.on_accent)))
+            .fill(c32(theme.accent))
+            .stroke(Stroke::NONE)
+    } else {
+        egui::Button::new(RichText::new(text).color(c32(theme.text)))
+            .fill(c32a(theme.widget_bg, 0.72))
+            .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.85)))
+    };
+    ui.add(button.corner_radius(radius).min_size(vec2(width, height)))
+}
+
+/// Pill-like button for sub-tabs (e.g. "Все темы" / "Фон окна").
+pub fn segment_button(ui: &mut Ui, text: &str, active: bool, theme: &Theme) -> Response {
+    let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 16.0) as u8);
+    let button = if active {
+        egui::Button::new(RichText::new(text).strong().color(c32(theme.on_accent)))
+            .fill(c32(theme.accent))
+            .stroke(Stroke::NONE)
+    } else {
+        egui::Button::new(RichText::new(text).color(c32(theme.text_muted)))
+            .fill(c32a(theme.widget_bg, 0.55))
+            .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.6)))
+    };
+    ui.add(button.corner_radius(radius).min_size(vec2(0.0, 30.0)))
+}
+
 /// Accent-colored primary button.
 pub fn primary_button(ui: &mut Ui, text: &str, theme: &Theme) -> Response {
     let radius = CornerRadius::same(theme.radius.round().clamp(6.0, 20.0) as u8);
@@ -501,6 +631,344 @@ pub fn paint_tile(
         Icon::Music,
         icon_color,
     );
+}
+
+/// Custom painted horizontal slider with a glowing thumb and filled gradient.
+/// The value is updated in place while dragging.
+pub fn themed_slider(
+    ui: &mut Ui,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    theme: &Theme,
+) -> Response {
+    let width = ui.available_width().max(80.0);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());
+    let min = *range.start();
+    let max = *range.end();
+    let span = (max - min).max(f32::EPSILON);
+    let pointer = if response.clicked() || response.dragged() {
+        response.interact_pointer_pos()
+    } else {
+        None
+    };
+    if let Some(p) = pointer {
+        let frac = ((p.x - rect.left()) / rect.width().max(1.0)).clamp(0.0, 1.0);
+        let new_value = min + frac * span;
+        if (new_value - *value).abs() > f32::EPSILON {
+            *value = new_value;
+            response.mark_changed();
+        }
+    }
+    let frac = ((*value - min) / span).clamp(0.0, 1.0);
+    let painter = ui.painter();
+    let cy = rect.center().y;
+    let hovered = response.hovered() || response.dragged();
+    let track_h = if hovered { 8.0 } else { 6.0 };
+    let track = Rect::from_min_max(
+        pos2(rect.left() + 6.0, cy - track_h / 2.0),
+        pos2(rect.right() - 6.0, cy + track_h / 2.0),
+    );
+    painter.rect_filled(track, track_h / 2.0, c32a(theme.progress_track, 0.95));
+    if frac > 0.0 {
+        let fill = Rect::from_min_size(
+            track.min,
+            vec2((track.width() * frac).max(track_h), track.height()),
+        );
+        // Gradient fill from muted accent to bright accent.
+        let mut mesh = egui::Mesh::default();
+        let left = c32a(theme.accent, 0.55);
+        let right = c32(theme.accent);
+        mesh.colored_vertex(fill.left_top(), left);
+        mesh.colored_vertex(fill.right_top(), right);
+        mesh.colored_vertex(fill.left_bottom(), left);
+        mesh.colored_vertex(fill.right_bottom(), right);
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        painter.add(Shape::mesh(mesh));
+    }
+    // Tick marks along the track.
+    for i in 0..=4 {
+        let x = track.left() + track.width() * i as f32 / 4.0;
+        let tick = Rect::from_center_size(pos2(x, cy), vec2(1.0, 2.0));
+        painter.rect_filled(tick, 0.5, c32a(theme.text, 0.18));
+    }
+    let knob_x = track.left() + track.width() * frac;
+    let knob_c = pos2(knob_x, cy);
+    painter.circle_filled(
+        knob_c,
+        if hovered { 12.0 } else { 9.0 },
+        c32a(theme.accent, if hovered { 0.28 } else { 0.16 }),
+    );
+    painter.circle_filled(knob_c, if hovered { 7.0 } else { 6.0 }, c32(theme.text));
+    painter.circle_filled(knob_c, 2.2, c32(theme.accent));
+    response
+}
+
+/// Header + value badge + custom slider. Returns `true` when the value changed.
+pub fn slider_row(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    value: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    display: impl Fn(f32) -> String,
+    theme: &Theme,
+) -> bool {
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(title).strong().color(c32(theme.text)));
+            if !subtitle.is_empty() {
+                ui.label(RichText::new(subtitle).small().color(c32(theme.text_muted)));
+            }
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            Frame::new()
+                .fill(c32a(theme.widget_bg, 0.9))
+                .stroke(Stroke::new(1.0_f32, c32a(theme.accent, 0.45)))
+                .corner_radius(9.0)
+                .inner_margin(Margin::symmetric(10, 3))
+                .show(ui, |ui| {
+                    ui.label(
+                        RichText::new(display(*value))
+                            .strong()
+                            .color(c32(theme.accent)),
+                    );
+                });
+        });
+    });
+    ui.add_space(2.0);
+    if themed_slider(ui, value, range, theme).changed() {
+        changed = true;
+    }
+    changed
+}
+
+/// Entire-card toggle with an icon badge and an animated switch. Returns the
+/// click response so callers can react to it.
+#[allow(clippy::too_many_arguments)]
+pub fn toggle_tile(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    value: &mut bool,
+    theme: &Theme,
+    icon: Icon,
+    width: f32,
+    height: f32,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.ctx.request_repaint();
+    }
+    let active = *value;
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    let bg = if active {
+        c32a(theme.accent, 0.15)
+    } else if hovered {
+        c32a(theme.widget_hover, 0.7)
+    } else {
+        c32a(theme.widget_bg, 0.45)
+    };
+    painter.rect_filled(rect, 14.0, bg);
+    painter.rect_stroke(
+        rect,
+        14.0,
+        Stroke::new(
+            if active { 1.5_f32 } else { 1.0_f32 },
+            if active {
+                c32a(theme.accent, 0.85)
+            } else {
+                c32a(theme.border, 0.75)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+
+    // Icon badge.
+    let badge = Rect::from_center_size(pos2(rect.left() + 30.0, rect.center().y), vec2(38.0, 38.0));
+    painter.rect_filled(
+        badge,
+        11.0,
+        if active {
+            c32a(theme.accent, 0.24)
+        } else {
+            c32a(theme.widget_bg, 0.9)
+        },
+    );
+    paint_icon(
+        painter,
+        badge.shrink(9.0),
+        icon,
+        if active {
+            c32(theme.accent)
+        } else {
+            c32(theme.text_muted)
+        },
+    );
+
+    // Switch on the right.
+    let switch =
+        Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(32.0, 18.0));
+    painter.rect_filled(
+        switch,
+        9.0,
+        if active {
+            c32(theme.accent)
+        } else {
+            c32a(theme.progress_track, 1.0)
+        },
+    );
+    painter.rect_stroke(
+        switch,
+        9.0,
+        Stroke::new(1.0_f32, c32a(theme.border, if active { 0.0 } else { 0.8 })),
+        StrokeKind::Inside,
+    );
+    let knob_x = if active {
+        switch.right() - 9.0
+    } else {
+        switch.left() + 9.0
+    };
+    painter.circle_filled(
+        pos2(knob_x, switch.center().y),
+        6.5,
+        if active {
+            c32(theme.on_accent)
+        } else {
+            c32(theme.text_muted)
+        },
+    );
+    paint_icon(
+        painter,
+        Rect::from_center_size(pos2(knob_x, switch.center().y), vec2(8.0, 8.0)),
+        Icon::Check,
+        if active {
+            c32(theme.accent)
+        } else {
+            c32(theme.widget_bg)
+        },
+    );
+
+    // Texts, clipped to leave room for the switch.
+    let text_x = badge.right() + 10.0;
+    let text_right = switch.left() - 8.0;
+    let text_w = (text_right - text_x).max(10.0);
+    let painter = ui.painter().with_clip_rect(Rect::from_min_max(
+        pos2(text_x, rect.top()),
+        pos2(text_x + text_w, rect.bottom()),
+    ));
+    painter.text(
+        pos2(text_x, rect.center().y - 9.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(13.0),
+        c32(theme.text),
+    );
+    if !subtitle.is_empty() {
+        // Small subtitle text, truncated manually by character budget.
+        let max_chars = ((text_w / 5.8).floor() as usize).max(8);
+        let short: String = if subtitle.chars().count() > max_chars {
+            let mut s: String = subtitle.chars().take(max_chars.saturating_sub(1)).collect();
+            s.push('…');
+            s
+        } else {
+            subtitle.to_string()
+        };
+        painter.text(
+            pos2(text_x, rect.center().y + 9.0),
+            Align2::LEFT_CENTER,
+            short,
+            FontId::proportional(10.5),
+            c32(theme.text_muted),
+        );
+    }
+    response
+}
+
+/// Selectable preset tile (e.g. speed modes) with title and subtitle.
+pub fn preset_tile(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    active: bool,
+    theme: &Theme,
+    width: f32,
+    height: f32,
+) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    let bg = if active {
+        c32a(theme.accent, 0.18)
+    } else if hovered {
+        c32a(theme.widget_hover, 0.75)
+    } else {
+        c32a(theme.widget_bg, 0.5)
+    };
+    painter.rect_filled(rect, 13.0, bg);
+    painter.rect_stroke(
+        rect,
+        13.0,
+        Stroke::new(
+            if active { 1.6_f32 } else { 1.0_f32 },
+            if active {
+                c32(theme.accent)
+            } else {
+                c32a(theme.border, 0.75)
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    if active {
+        let check = pos2(rect.right() - 14.0, rect.top() + 14.0);
+        painter.circle_filled(check, 7.0, c32(theme.accent));
+        paint_icon(
+            painter,
+            Rect::from_center_size(check, vec2(9.0, 9.0)),
+            Icon::Check,
+            c32(theme.on_accent),
+        );
+    }
+    if height < 48.0 || subtitle.is_empty() {
+        painter.text(
+            pos2(rect.left() + 12.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            FontId::proportional(13.0),
+            c32(theme.text),
+        );
+        return response;
+    }
+    painter.text(
+        pos2(rect.left() + 12.0, rect.top() + 20.0),
+        Align2::LEFT_CENTER,
+        title,
+        FontId::proportional(13.5),
+        c32(theme.text),
+    );
+    let max_chars = (((width - 24.0) / 5.6).floor() as usize).max(8);
+    let short: String = if subtitle.chars().count() > max_chars {
+        let mut s: String = subtitle.chars().take(max_chars.saturating_sub(1)).collect();
+        s.push('…');
+        s
+    } else {
+        subtitle.to_string()
+    };
+    painter.text(
+        pos2(rect.left() + 12.0, rect.bottom() - 17.0),
+        Align2::LEFT_CENTER,
+        short,
+        FontId::proportional(10.5),
+        if active {
+            c32a(theme.accent, 0.95)
+        } else {
+            c32(theme.text_muted)
+        },
+    );
+    response
 }
 
 /// UV rectangle that crops `image` to fill `screen` ("cover").

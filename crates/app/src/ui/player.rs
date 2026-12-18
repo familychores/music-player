@@ -11,7 +11,7 @@ use egui::{
 
 use crate::app::{MusicPlayerApp, TrackMeta};
 use crate::theme_ext::{c32, c32a};
-use crate::ui::{self, card, chip, cover_uv, ghost_button, icon_button, paint_tile, Icon};
+use crate::ui::{self, card, chip, cover_uv, icon_button, paint_tile, Icon};
 
 /// Main "Плеер" tab: big glass card with the spinning vinyl and transport.
 pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
@@ -165,21 +165,18 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
 
             ui.add_space(8.0);
             let has_queue = !app.queue.is_empty();
-            ui.horizontal(|ui| {
-                let total_w = 38.0 + 46.0 + 66.0 + 46.0 + 38.0 + 4.0 * 10.0;
-                let pad = ((ui.available_width() - total_w) * 0.5).max(0.0);
-                ui.add_space(pad);
+            let gap = 12.0;
+            let transport_w = 38.0 + 46.0 + 66.0 + 46.0 + 38.0 + gap * 4.0;
+            ui::centered_row(ui, transport_w, 66.0, gap, |ui| {
                 if icon_button(ui, Icon::Shuffle, 38.0, &theme, false, has_queue)
                     .on_hover_text("Перемешать плейлист")
                     .clicked()
                 {
                     app.shuffle_queue();
                 }
-                ui.add_space(10.0);
                 if icon_button(ui, Icon::Prev, 46.0, &theme, false, has_queue).clicked() {
                     app.prev();
                 }
-                ui.add_space(10.0);
                 let main_icon = if playing { Icon::Pause } else { Icon::Play };
                 if icon_button(ui, main_icon, 66.0, &theme, true, has_track || has_queue)
                     .on_hover_text("Пробел — играть / пауза")
@@ -187,41 +184,37 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 {
                     app.toggle_play();
                 }
-                ui.add_space(10.0);
                 if icon_button(ui, Icon::Next, 46.0, &theme, false, has_queue).clicked() {
                     app.next();
                 }
-                ui.add_space(10.0);
                 if icon_button(ui, Icon::Repeat, 38.0, &theme, app.repeat, true)
                     .on_hover_text("Повторять текущий трек")
                     .clicked()
                 {
                     app.repeat = !app.repeat;
                 }
-                ui.add_space(pad);
             });
 
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
-                let buttons_w = 420.0;
-                let pad = ((ui.available_width() - buttons_w) * 0.5).max(0.0);
-                ui.add_space(pad);
-                if ghost_button(ui, "Добавить файлы", &theme).clicked() {
+            let action_gap = 10.0;
+            let action_w = ((ui.available_width() - action_gap * 3.0) / 4.0).clamp(96.0, 132.0);
+            let actions_total = action_w * 4.0 + action_gap * 3.0;
+            ui::centered_row(ui, actions_total, 34.0, action_gap, |ui| {
+                if ui::sized_button(ui, "Добавить файлы", &theme, false, action_w, 34.0).clicked()
+                {
                     app.open_browser();
                 }
-                ui.add_space(4.0);
-                if ghost_button(ui, "Обложка…", &theme)
+                if ui::sized_button(ui, "Обложка…", &theme, false, action_w, 34.0)
                     .on_hover_text("Выбрать картинку для текущего трека (PNG / JPEG / GIF)")
                     .clicked()
                 {
                     app.pick_cover();
                 }
-                ui.add_space(4.0);
-                if ghost_button(ui, "Убрать обложку", &theme).clicked() {
+                if ui::sized_button(ui, "Убрать обложку", &theme, false, action_w, 34.0).clicked()
+                {
                     app.clear_current_cover();
                 }
-                ui.add_space(4.0);
-                if ghost_button(ui, "Стоп", &theme).clicked() {
+                if ui::sized_button(ui, "Стоп", &theme, false, action_w, 34.0).clicked() {
                     app.stop_playback();
                 }
             });
@@ -734,7 +727,7 @@ pub fn mini_bar(app: &mut MusicPlayerApp, ui: &mut Ui) {
             playing,
         );
         if cover_resp.clicked() {
-            app.tab = crate::app::Tab::Player;
+            app.set_tab(crate::app::Tab::Player);
         }
         ui.add_space(10.0);
 
@@ -795,7 +788,7 @@ pub fn mini_bar(app: &mut MusicPlayerApp, ui: &mut Ui) {
                 .on_hover_text("Открыть вкладку «Плеер»")
                 .clicked()
             {
-                app.tab = crate::app::Tab::Player;
+                app.set_tab(crate::app::Tab::Player);
             }
             ui.add_space(2.0);
             let mut volume = app.player.volume();

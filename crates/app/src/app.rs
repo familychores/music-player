@@ -17,8 +17,10 @@ use crate::browser::{BrowserAction, FileBrowser};
 use crate::cover::{self, CoverArt, ThumbCache};
 use crate::image_picker::{ImagePick, ImagePicker};
 use crate::settings::{self, Settings};
+use crate::theme_art;
 use crate::theme_ext::{self, c32, c32a};
 use crate::ui::{self, Icon};
+use crate::weather::{self, Weather};
 use crate::workers::{self, PrepareMsg};
 
 /// Tabs of the main window.
@@ -48,6 +50,30 @@ impl Tab {
             Self::Effects => Icon::Sliders,
             Self::Themes => Icon::Palette,
             Self::Settings => Icon::Gear,
+        }
+    }
+}
+
+/// Sub-tabs of the "Темы" tab.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeSection {
+    All,
+    Background,
+    Custom,
+}
+
+impl ThemeSection {
+    pub(crate) const ALL: [ThemeSection; 3] = [
+        ThemeSection::All,
+        ThemeSection::Background,
+        ThemeSection::Custom,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::All => "Все темы",
+            Self::Background => "Фон окна",
+            Self::Custom => "Своя тема",
         }
     }
 }
@@ -120,9 +146,15 @@ pub struct MusicPlayerApp {
     pub(crate) meta: TrackMeta,
     pub(crate) track_info: Option<TrackInfo>,
     pub(crate) tab: Tab,
+    pub(crate) theme_section: ThemeSection,
+    pub(crate) pig_preview: Option<egui::TextureHandle>,
+    tab_anim_start: Option<Instant>,
+    tab_anim_dir: f32,
     pub(crate) theme: Theme,
     pub(crate) theme_id: String,
     pub(crate) background: Background,
+    pub(crate) weather: Weather,
+    pub(crate) weather_intensity: f32,
     pub(crate) bg_renderer: BackgroundRenderer,
     pub(crate) theme_toml: String,
     applied_theme: Option<Theme>,
@@ -135,6 +167,7 @@ pub struct MusicPlayerApp {
     overlay_shared: Arc<OverlayShared>,
     overlay_tx: Sender<OverlayAction>,
     overlay_rx: Receiver<OverlayAction>,
+    overlay_cover_key: Option<Option<String>>,
     settings_device: Option<String>,
     settings_state: Option<Settings>,
     settings_dirty: bool,
@@ -143,6 +176,7 @@ pub struct MusicPlayerApp {
     pub(crate) durations: HashMap<PathBuf, f64>,
     pub(crate) cover_art: CoverArt,
     pub(crate) thumbs: ThumbCache,
+    embedded_covers: cover::EmbeddedCoverCache,
     image_picker: ImagePicker,
     image_target: Option<ImageTarget>,
     // --- background playback preparation ---
@@ -178,19 +212,41 @@ impl MusicPlayerApp {
         } else if BuiltinTheme::ALL.iter().any(|b| b.id() == loaded.theme_id) {
             loaded.theme_id.clone()
         } else {
-            BuiltinTheme::Cosmos.id().to_string()
+            BuiltinTheme::Dark.id().to_string()
         };
         let theme_toml = if loaded.theme_toml.is_empty() {
             theme.to_toml().unwrap_or_default()
         } else {
             loaded.theme_toml.clone()
         };
-        let background = loaded.background.clone();
+        let mut background = loaded.background.clone();
+        let mut theme_error: Option<String> = None;
+        if theme_id == BuiltinTheme::VietnamPig.id() {
+            let needs_artwork = match &background {
+                Background::ThemeDefault => true,
+                Background::Image { path, .. } => {
+                    path.as_os_str().is_empty() || theme_art::is_pig_cache_path(path)
+                }
+                _ => false,
+            };
+            if needs_artwork {
+                match theme_art::pig_background() {
+                    Ok(bg) => background = bg,
+                    Err(error) => theme_error = Some(error),
+                }
+            }
+        } else if matches!(
+            &background,
+            Background::Image { path, .. } if theme_art::is_pig_cache_path(path)
+        ) {
+            background = Background::ThemeDefault;
+        }
         let fx_draft = loaded.effects.clone().sanitized();
+        // The overlay never appears on its own at startup; it is shown from
+        // the player rail or the Settings tab.
         let overlay_config = OverlayConfig {
-            visible: loaded.overlay_visible,
+            visible: false,
             click_through: loaded.overlay_click_through,
-            position: loaded.overlay_position,
             opacity: loaded.overlay_opacity,
         };
         let overlay_shared = OverlayShared::new(
@@ -205,9 +261,15 @@ impl MusicPlayerApp {
             meta: TrackMeta::default(),
             track_info: None,
             tab: Tab::Player,
+            theme_section: ThemeSection::All,
+            pig_preview: None,
+            tab_anim_start: None,
+            tab_anim_dir: 1.0,
             theme,
             theme_id,
             background,
+            weather: loaded.weather,
+            weather_intensity: loaded.weather_intensity,
             bg_renderer: BackgroundRenderer::default(),
             theme_toml,
             applied_theme: None,
@@ -220,6 +282,7 @@ impl MusicPlayerApp {
             overlay_shared,
             overlay_tx,
             overlay_rx,
+            overlay_cover_key: None,
             settings_device: loaded.device.clone(),
             settings_state: None,
             settings_dirty: false,
@@ -228,6 +291,7 @@ impl MusicPlayerApp {
             durations: HashMap::new(),
             cover_art: CoverArt::default(),
             thumbs: ThumbCache::default(),
+            embedded_covers: cover::EmbeddedCoverCache::default(),
             image_picker: ImagePicker::default(),
             image_target: None,
             prep_tx,
@@ -257,6 +321,9 @@ impl MusicPlayerApp {
         initial.sanitize();
         app.settings_state = Some(initial);
         if let Some(error) = settings_error {
+            app.notify_error(error);
+        }
+        if let Some(error) = theme_error {
             app.notify_error(error);
         }
         if let Some(error) = app.player.error().map(str::to_string) {
@@ -338,9 +405,10 @@ impl MusicPlayerApp {
             .or_else(|| self.queue.current().cloned())
     }
 
-    /// Cover image path for any track (manual cover, then folder art).
-    pub(crate) fn cover_for_track(&self, track: &Path) -> Option<PathBuf> {
-        cover::resolve_track_cover(track, &self.covers)
+    /// Cover image path for any track (manual cover, embedded artwork, then
+    /// folder art). Embedded extraction is memoised.
+    pub(crate) fn cover_for_track(&mut self, track: &Path) -> Option<PathBuf> {
+        cover::resolve_track_cover_cached(track, &self.covers, &mut self.embedded_covers)
     }
 
     // ------------------------------------------------------------------
@@ -366,10 +434,10 @@ impl MusicPlayerApp {
             queue: self.queue.tracks().to_vec(),
             last_track: self.queue.current().cloned(),
             covers: self.covers.clone(),
-            overlay_visible: self.overlay_config.visible,
             overlay_click_through: self.overlay_config.click_through,
-            overlay_position: self.overlay_config.position,
             overlay_opacity: self.overlay_config.opacity,
+            weather: self.weather,
+            weather_intensity: self.weather_intensity,
         }
     }
 
@@ -394,16 +462,19 @@ impl MusicPlayerApp {
     pub(crate) fn reset_settings(&mut self) {
         let defaults = Settings::default();
         self.theme_id = defaults.theme_id.clone();
-        self.theme = BuiltinTheme::Cosmos.theme();
+        self.theme = BuiltinTheme::Dark.theme();
         self.theme_toml = self.theme.to_toml().unwrap_or_default();
         self.background = defaults.background.clone();
         self.player.set_volume(defaults.volume);
         self.player.set_muted(defaults.muted);
         self.covers.clear();
         self.thumbs.clear();
+        self.embedded_covers.clear();
         self.cover_art = CoverArt::default();
         self.repeat = defaults.repeat;
         self.overlay_config = OverlayConfig::default();
+        self.weather = defaults.weather;
+        self.weather_intensity = defaults.weather_intensity;
         self.fx_draft = defaults.effects.clone();
         if self.preparing || self.player.has_track() {
             self.update_effects(defaults.effects);
@@ -412,6 +483,80 @@ impl MusicPlayerApp {
         }
         self.change_device(defaults.device.clone());
         self.notify("Настройки сброшены к значениям по умолчанию");
+    }
+
+    // ------------------------------------------------------------------
+    // Navigation and themes
+    // ------------------------------------------------------------------
+
+    /// Switches the main tab and starts the short fade/slide transition.
+    pub(crate) fn set_tab(&mut self, tab: Tab) {
+        if self.tab == tab {
+            return;
+        }
+        let old_index = Tab::ALL.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let new_index = Tab::ALL.iter().position(|t| *t == tab).unwrap_or(old_index);
+        self.tab_anim_dir = if new_index >= old_index { 1.0 } else { -1.0 };
+        self.tab = tab;
+        self.tab_anim_start = Some(Instant::now());
+    }
+
+    /// Current tab content opacity and vertical slide offset (ease-out).
+    fn tab_animation(&self) -> (f32, f32) {
+        let Some(start) = self.tab_anim_start else {
+            return (1.0, 0.0);
+        };
+        let progress = (start.elapsed().as_secs_f32() / 0.20).clamp(0.0, 1.0);
+        let eased = 1.0 - (1.0 - progress).powi(3);
+        (
+            0.20 + 0.80 * eased,
+            (1.0 - eased) * 10.0 * self.tab_anim_dir,
+        )
+    }
+
+    /// True while the tab transition still needs repaints.
+    fn tab_animating(&self) -> bool {
+        self.tab_anim_start
+            .is_some_and(|start| start.elapsed() < Duration::from_millis(220))
+    }
+
+    /// Whether the current background is owned by the theme switching logic
+    /// (default theme background or the bundled pig artwork).
+    fn background_is_theme_owned(&self) -> bool {
+        match &self.background {
+            Background::ThemeDefault => true,
+            Background::Image { path, .. } => theme_art::is_pig_cache_path(path),
+            _ => false,
+        }
+    }
+
+    /// Applies a built-in theme. Themed backgrounds follow the theme; a
+    /// custom user background (image / solid / gradient) is kept as is.
+    pub(crate) fn select_builtin_theme(&mut self, builtin: BuiltinTheme) {
+        self.theme = builtin.theme();
+        self.theme_id = builtin.id().to_string();
+        self.theme_toml = self.theme.to_toml().unwrap_or_default();
+        if builtin.has_artwork() {
+            match theme_art::pig_background() {
+                Ok(background) => self.background = background,
+                Err(error) => self.notify_error(error),
+            }
+        } else if self.background_is_theme_owned() {
+            self.background = Background::ThemeDefault;
+        }
+        self.notify(format!("Тема: {}", builtin.label()));
+    }
+
+    /// Applies an edited theme as the saved user theme (`custom`). Theme-owned
+    /// backgrounds (default gradient / bundled pig photo) fall back to the
+    /// neutral theme background so the custom palette is fully visible.
+    pub(crate) fn apply_custom_theme(&mut self, theme: Theme) {
+        self.theme = theme.sanitized();
+        self.theme_id = "custom".to_string();
+        self.theme_toml = self.theme.to_toml().unwrap_or_default();
+        if self.background_is_theme_owned() {
+            self.background = Background::ThemeDefault;
+        }
     }
 
     /// Switches the audio output device (keeps the current track and position).
@@ -568,7 +713,17 @@ impl MusicPlayerApp {
         self.notify("Обложка трека установлена");
     }
 
-    /// Removes the manual cover of the current track (folder art still works).
+    /// Forgets all manual covers and memoised embedded artwork.
+    pub(crate) fn forget_all_covers(&mut self) {
+        self.covers.clear();
+        self.embedded_covers.clear();
+        self.thumbs.clear();
+        self.cover_art = CoverArt::default();
+        self.overlay_cover_key = None;
+        self.notify("Обложки треков сброшены");
+    }
+
+    /// Removes the manual cover of the current track (embedded/folder art still works).
     pub(crate) fn clear_current_cover(&mut self) {
         let Some(track) = self.current_track() else {
             return;
@@ -857,10 +1012,8 @@ impl MusicPlayerApp {
                     self.player.set_volume(volume.clamp(0.0, 1.0));
                 }
                 OverlayAction::ToggleMute => self.player.toggle_mute(),
+                OverlayAction::Seek(secs) => self.seek_to(secs),
                 OverlayAction::Close => self.overlay_config.visible = false,
-                OverlayAction::Moved([x, y]) => {
-                    self.overlay_config.position = Some([x, y]);
-                }
             }
         }
     }
@@ -868,13 +1021,49 @@ impl MusicPlayerApp {
     fn sync_overlay(&mut self, ctx: &Context) {
         self.overlay_shared.set_theme(self.theme.clone());
         self.overlay_shared.set_config(self.overlay_config.clone());
+
+        let track = self.display_track();
+        let meta = if self.has_track() && !self.meta.title.is_empty() {
+            self.meta.clone()
+        } else {
+            track
+                .as_deref()
+                .map(|path| {
+                    self.metas
+                        .get(path)
+                        .cloned()
+                        .unwrap_or_else(|| TrackMeta::from_path(path))
+                })
+                .unwrap_or_default()
+        };
+        let cover_path = track.as_deref().and_then(|p| self.cover_for_track(p));
+        let cover_key = cover_path
+            .as_ref()
+            .map(|p| p.to_string_lossy().into_owned());
+        if self.overlay_cover_key.as_ref() != Some(&cover_key) {
+            self.overlay_cover_key = Some(cover_key.clone());
+            let texture = cover_path.as_deref().and_then(|path| {
+                cover::load_rgba_bounded(path, 512)
+                    .ok()
+                    .map(|(size, rgba)| {
+                        let image = egui::ColorImage::from_rgba_unmultiplied(size, &rgba);
+                        ctx.load_texture("overlay-cover", image, egui::TextureOptions::LINEAR)
+                    })
+            });
+            self.overlay_shared.set_cover(cover_key, texture);
+        }
+
         let model = OverlayModel {
-            title: self.meta.title.clone(),
-            artist: self.meta.artist.clone(),
-            position: self.player.position(),
-            duration: self.player.duration(),
+            title: meta.title.clone(),
+            artist: meta.artist.clone(),
+            position: if self.has_track() {
+                self.display_position()
+            } else {
+                0.0
+            },
+            duration: self.display_duration(),
             playing: self.is_playing(),
-            has_track: self.player.has_track(),
+            has_track: self.has_track() || track.is_some(),
             volume: self.player.volume(),
             muted: self.player.is_muted(),
         };
@@ -1022,7 +1211,7 @@ impl MusicPlayerApp {
         for tab in Tab::ALL {
             let resp = ui::rail_button(ui, tab.icon(), tab.label(), self.tab == tab, &theme);
             if resp.clicked() {
-                self.tab = tab;
+                self.set_tab(tab);
             }
             ui.add_space(4.0);
         }
@@ -1076,7 +1265,17 @@ impl MusicPlayerApp {
                     .corner_radius(12.0)
                     .inner_margin(Margin::symmetric(14, 9))
                     .show(ui, |ui| {
-                        ui.label(RichText::new(text).color(text_color));
+                        let chars = text.chars().count() as f32;
+                        ui.set_min_width((chars * 7.4 + 6.0).min(520.0));
+                        ui.set_max_width(540.0);
+                        let wrap = if chars > 66.0 {
+                            egui::TextWrapMode::Wrap
+                        } else {
+                            egui::TextWrapMode::Extend
+                        };
+                        ui.add(
+                            egui::Label::new(RichText::new(text).color(text_color)).wrap_mode(wrap),
+                        );
                     });
             });
         ctx.request_repaint_after(remaining.min(Duration::from_millis(250)));
@@ -1084,6 +1283,13 @@ impl MusicPlayerApp {
 }
 
 impl eframe::App for MusicPlayerApp {
+    /// Clear both viewports to transparent so the frameless overlay card has
+    /// clean rounded corners instead of an opaque rectangle around it. The
+    /// main window paints its own full-screen background every frame.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        egui::Color32::TRANSPARENT.to_normalized_gamma_f32()
+    }
+
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_workers();
         self.poll_overlay();
@@ -1100,6 +1306,8 @@ impl eframe::App for MusicPlayerApp {
         let screen = ctx.screen_rect();
         self.bg_renderer
             .paint(ctx, screen, &theme, &self.background);
+        let weather_active =
+            weather::paint(ctx, screen, &theme, self.weather, self.weather_intensity);
 
         let panel_frame = |alpha: f32| {
             Frame::new()
@@ -1135,11 +1343,20 @@ impl eframe::App for MusicPlayerApp {
                     .fill(Color32::TRANSPARENT)
                     .inner_margin(Margin::symmetric(18, 14)),
             )
-            .show(ctx, |ui| match self.tab {
-                Tab::Player => ui::player::show(self, ui),
-                Tab::Effects => ui::effects::show(self, ui),
-                Tab::Themes => ui::themes::show(self, ui),
-                Tab::Settings => ui::settings::show(self, ui),
+            .show(ctx, |ui| {
+                let (opacity, offset) = self.tab_animation();
+                let rect = ui
+                    .available_rect_before_wrap()
+                    .translate(egui::vec2(0.0, offset));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                    ui.multiply_opacity(opacity);
+                    match self.tab {
+                        Tab::Player => ui::player::show(self, ui),
+                        Tab::Effects => ui::effects::show(self, ui),
+                        Tab::Themes => ui::themes::show(self, ui),
+                        Tab::Settings => ui::settings::show(self, ui),
+                    }
+                });
             });
 
         self.browser_window(ctx);
@@ -1148,7 +1365,10 @@ impl eframe::App for MusicPlayerApp {
         self.sync_overlay(ctx);
         self.autosave_settings();
 
-        if self.is_playing() || self.vinyl_velocity.abs() > 0.01 {
+        if weather_active {
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+        if self.is_playing() || self.vinyl_velocity.abs() > 0.01 || self.tab_animating() {
             ctx.request_repaint();
         } else {
             ctx.request_repaint_after(Duration::from_millis(200));

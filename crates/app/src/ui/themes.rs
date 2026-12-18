@@ -1,12 +1,19 @@
 //! "Темы" tab: minimalist built-in themes, background editor (incl. GIF/JPEG/PNG) and TOML theme editor.
 
-use egui::{pos2, vec2, Mesh, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit, Ui};
+use egui::{
+    pos2, vec2, Align2, FontId, Layout, Mesh, RichText, ScrollArea, Sense, Shape, Stroke, TextEdit,
+    TextureHandle, Ui,
+};
 use mp_theme::{Background, BuiltinTheme, Rgba, Theme};
 
-use crate::app::MusicPlayerApp;
+use crate::app::{MusicPlayerApp, ThemeSection};
 use crate::background::BgKind;
+use crate::theme_art;
 use crate::theme_ext::{c32, c32a};
-use crate::ui::{card, ghost_button, primary_button};
+use crate::ui::{
+    card, ghost_button, paint_icon, primary_button, segment_button, slider_row, toggle_tile, Icon,
+};
+use crate::weather::Weather;
 
 pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
     let theme = app.theme.clone();
@@ -23,122 +30,212 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             );
             ui.label(
                 RichText::new(
-                    "Минималистичные встроенные темы рисуются кодом. Фоном может быть тема, градиент, свечение или ваша картинка PNG / JPEG / GIF (анимированный GIF тоже работает).",
+                    "Девять встроенных тем, включая «Вьетнамскую свинку» с настоящим фото и обычную тёмную, плюс свой фон PNG / JPEG / GIF и простой редактор своей темы.",
                 )
                 .color(c32(theme.text_muted)),
             );
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                for section in ThemeSection::ALL {
+                    if segment_button(ui, section.label(), app.theme_section == section, &theme)
+                        .clicked()
+                    {
+                        app.theme_section = section;
+                    }
+                }
+            });
             ui.add_space(12.0);
-
-            builtin_grid(app, ui, &theme);
-            ui.add_space(12.0);
-            background_editor(app, ui, &theme);
-            ui.add_space(12.0);
-            toml_editor(app, ui, &theme);
+            match app.theme_section {
+                ThemeSection::All => all_themes(app, ui, &theme),
+                ThemeSection::Background => background_editor(app, ui, &theme),
+                ThemeSection::Custom => custom_theme_editor(app, ui, &theme),
+            }
         });
 }
 
-fn builtin_grid(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+/// "Все темы" section: a uniform gallery of every built-in theme.
+fn all_themes(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    if app.pig_preview.is_none() {
+        app.pig_preview = theme_art::pig_preview_texture(ui.ctx());
+    }
+    let pig_texture = app.pig_preview.clone();
     let mut chosen: Option<BuiltinTheme> = None;
-    ui.horizontal_wrapped(|ui| {
-        for builtin in BuiltinTheme::ALL {
-            let palette = builtin.theme();
-            let active = app.theme_id == builtin.id();
-            let border_color = if active {
-                c32(theme.accent)
-            } else {
-                c32a(theme.border, 0.8)
-            };
-            let inner = egui::Frame::new()
-                .fill(c32a(palette.window_bg, 0.92))
-                .stroke(Stroke::new(
-                    if active { 2.0_f32 } else { 1.0_f32 },
-                    border_color,
-                ))
-                .corner_radius(16.0)
-                .inner_margin(10.0)
-                .show(ui, |ui| {
-                    ui.set_width(158.0);
-                    let (preview, _) = ui.allocate_exact_size(vec2(158.0, 70.0), Sense::hover());
-                    let painter = ui.painter();
-                    // Mini preview of the theme: gradient background, glowing accent orb and glass card.
-                    let mut mesh = Mesh::default();
-                    mesh.colored_vertex(preview.left_top(), c32(palette.window_bg));
-                    mesh.colored_vertex(preview.right_top(), c32(palette.window_bg_alt));
-                    mesh.colored_vertex(preview.left_bottom(), c32(palette.window_bg));
-                    mesh.colored_vertex(preview.right_bottom(), c32(palette.window_bg_alt));
-                    mesh.add_triangle(0, 1, 2);
-                    mesh.add_triangle(1, 3, 2);
-                    painter.add(Shape::mesh(mesh));
-                    painter.rect_filled(
-                        preview.shrink2(vec2(20.0, 14.0)),
-                        8.0,
-                        c32a(palette.panel_bg, 0.78),
-                    );
-                    painter.rect_stroke(
-                        preview.shrink2(vec2(20.0, 14.0)),
-                        8.0,
-                        Stroke::new(1.0_f32, c32a(palette.border, 0.8)),
-                        egui::StrokeKind::Inside,
-                    );
-                    let orb = preview.center();
-                    painter.circle_filled(orb, 15.0, c32a(palette.accent, 0.22));
-                    painter.circle_filled(orb, 9.0, c32(palette.accent));
-                    painter.circle_filled(orb, 3.0, c32(palette.on_accent));
-                    // Swatch dots.
-                    for (i, color) in [palette.text, palette.text_muted, palette.selection]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        painter.circle_filled(
-                            pos2(
-                                preview.left() + 12.0 + i as f32 * 11.0,
-                                preview.bottom() - 10.0,
-                            ),
-                            3.0,
-                            c32(color),
-                        );
-                    }
-                    ui.add_space(6.0);
-                    ui.label(
-                        RichText::new(builtin.label())
-                            .strong()
-                            .color(c32(palette.text)),
-                    );
-                    ui.label(
-                        RichText::new(if active {
-                            "выбрана"
-                        } else {
-                            "нажмите"
-                        })
+
+    ui.horizontal(|ui| {
+        ui.label(
+            RichText::new(format!("Все темы · {}", BuiltinTheme::ALL.len()))
+                .strong()
+                .color(c32(theme.text)),
+        );
+        ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+            if app.theme_id == "custom" {
+                ui.label(
+                    RichText::new("сейчас: своя тема")
                         .small()
-                        .color(c32(palette.text_muted)),
-                    );
-                });
-            let response = ui.interact(
-                inner.response.rect,
-                ui.id().with(("theme-card", builtin.id())),
-                Sense::click(),
-            );
-            if response.hovered() {
-                ui.painter().rect_stroke(
-                    inner.response.rect.expand(1.0),
-                    17.0,
-                    Stroke::new(1.5_f32, c32a(palette.accent, 0.8)),
-                    egui::StrokeKind::Outside,
+                        .color(c32(theme.accent)),
+                );
+            } else if let Some(active) = BuiltinTheme::ALL
+                .iter()
+                .find(|builtin| builtin.id() == app.theme_id)
+            {
+                ui.label(
+                    RichText::new(format!("сейчас: {}", active.label()))
+                        .small()
+                        .color(c32(theme.accent)),
                 );
             }
-            if response.clicked() {
+        });
+    });
+    ui.label(
+        RichText::new(
+            "Карточки одной высоты. У «Вьетнамской свинки» фото становится фоном окна; ваш собственный фон сохраняется при переключении остальных тем.",
+        )
+        .small()
+        .color(c32(theme.text_muted)),
+    );
+    ui.add_space(10.0);
+
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(12.0, 12.0);
+        for builtin in BuiltinTheme::ALL {
+            let texture = if builtin.has_artwork() {
+                pig_texture.as_ref()
+            } else {
+                None
+            };
+            let active = app.theme_id == builtin.id();
+            if theme_card(ui, builtin, active, texture).clicked() {
                 chosen = Some(builtin);
             }
-            ui.add_space(6.0);
         }
     });
+
     if let Some(builtin) = chosen {
-        app.theme = builtin.theme();
-        app.theme_id = builtin.id().to_string();
-        app.theme_toml = app.theme.to_toml().unwrap_or_default();
-        app.notify(format!("Тема: {}", builtin.label()));
+        app.select_builtin_theme(builtin);
     }
+}
+
+/// Fixed-size theme card: mini preview (procedural or photo) + label.
+fn theme_card(
+    ui: &mut Ui,
+    builtin: BuiltinTheme,
+    active: bool,
+    photo: Option<&TextureHandle>,
+) -> egui::Response {
+    const CARD_W: f32 = 182.0;
+    const CARD_H: f32 = 190.0;
+    let palette = builtin.theme();
+    let (rect, response) = ui.allocate_exact_size(vec2(CARD_W, CARD_H), Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+
+    painter.rect_filled(rect, 16.0, c32a(palette.window_bg, 0.94));
+    let (stroke_w, stroke_color) = if active {
+        (2.0_f32, c32(palette.accent))
+    } else if hovered {
+        (1.5_f32, c32a(palette.accent, 0.85))
+    } else {
+        (1.0_f32, c32a(palette.border, 0.85))
+    };
+    painter.rect_stroke(
+        rect,
+        16.0,
+        Stroke::new(stroke_w, stroke_color),
+        egui::StrokeKind::Inside,
+    );
+
+    let preview = egui::Rect::from_min_size(rect.min + vec2(10.0, 10.0), vec2(CARD_W - 20.0, 86.0));
+    if let Some(texture) = photo {
+        let uv = crate::ui::cover_uv(preview.size(), texture.size_vec2());
+        painter.image(texture.id(), preview, uv, egui::Color32::WHITE);
+    } else {
+        // Mini preview of the theme: gradient background, glowing accent orb and glass card.
+        let mut mesh = Mesh::default();
+        mesh.colored_vertex(preview.left_top(), c32(palette.window_bg));
+        mesh.colored_vertex(preview.right_top(), c32(palette.window_bg_alt));
+        mesh.colored_vertex(preview.left_bottom(), c32(palette.window_bg));
+        mesh.colored_vertex(preview.right_bottom(), c32(palette.window_bg_alt));
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(1, 3, 2);
+        painter.add(Shape::mesh(mesh));
+        let glass = preview.shrink2(vec2(20.0, 14.0));
+        painter.rect_filled(glass, 8.0, c32a(palette.panel_bg, 0.78));
+        painter.rect_stroke(
+            glass,
+            8.0,
+            Stroke::new(1.0_f32, c32a(palette.border, 0.8)),
+            egui::StrokeKind::Inside,
+        );
+        let orb = preview.center();
+        painter.circle_filled(orb, 15.0, c32a(palette.accent, 0.22));
+        painter.circle_filled(orb, 9.0, c32(palette.accent));
+        painter.circle_filled(orb, 3.0, c32(palette.on_accent));
+        for (i, color) in [palette.text, palette.text_muted, palette.selection]
+            .into_iter()
+            .enumerate()
+        {
+            painter.circle_filled(
+                pos2(
+                    preview.left() + 12.0 + i as f32 * 11.0,
+                    preview.bottom() - 10.0,
+                ),
+                3.0,
+                c32(color),
+            );
+        }
+    }
+    painter.rect_stroke(
+        preview,
+        9.0,
+        Stroke::new(1.0_f32, c32a(palette.text, 0.14)),
+        egui::StrokeKind::Inside,
+    );
+    if builtin.has_artwork() {
+        let badge =
+            egui::Rect::from_min_size(preview.left_top() + vec2(8.0, 8.0), vec2(42.0, 18.0));
+        painter.rect_filled(badge, 9.0, c32a(palette.window_bg, 0.78));
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            "фото",
+            FontId::proportional(10.0),
+            c32(palette.text),
+        );
+    }
+    if active {
+        let check = preview.right_top() + vec2(-15.0, 15.0);
+        painter.circle_filled(check, 8.0, c32(palette.accent));
+        painter.circle_filled(check, 3.0, c32(palette.on_accent));
+    }
+
+    let title_pos = pos2(rect.left() + 12.0, preview.bottom() + 22.0);
+    painter.text(
+        title_pos,
+        Align2::LEFT_CENTER,
+        builtin.label(),
+        FontId::proportional(14.0),
+        c32(palette.text),
+    );
+    let subtitle = if active {
+        "выбрана"
+    } else if builtin.has_artwork() {
+        "фото-тема · нажмите"
+    } else {
+        "нажмите"
+    };
+    painter.text(
+        pos2(rect.left() + 12.0, preview.bottom() + 43.0),
+        Align2::LEFT_CENTER,
+        subtitle,
+        FontId::proportional(10.5),
+        if active {
+            c32(palette.accent)
+        } else {
+            c32(palette.text_muted)
+        },
+    );
+    response
 }
 
 fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
@@ -252,6 +349,160 @@ fn background_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             app.pick_background();
         }
     });
+
+    ui.add_space(12.0);
+    weather_editor(app, ui, theme);
+}
+
+/// Weather card: rain / snow toggle with intensity and a small live preview.
+fn weather_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    card(theme).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new("Погода на фоне")
+                    .strong()
+                    .color(c32(theme.text)),
+            );
+            ui.with_layout(Layout::right_to_left(egui::Align::Center), |ui| {
+                if app.weather.is_active() {
+                    ui.label(
+                        RichText::new("процедурная анимация")
+                            .small()
+                            .color(c32(theme.accent)),
+                    );
+                }
+            });
+        });
+        ui.label(
+            RichText::new(
+                "Дождь или снег рисуются поверх фоновой картинки кодом, без видео и лишних файлов. Работает с любой темой и фоном.",
+            )
+            .small()
+            .color(c32(theme.text_muted)),
+        );
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+            for option in Weather::ALL {
+                if weather_card(ui, option, app.weather == option, theme).clicked() {
+                    app.weather = option;
+                }
+            }
+        });
+        if app.weather.is_active() {
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("Интенсивность")
+                        .small()
+                        .strong()
+                        .color(c32(theme.text)),
+                );
+                ui.spacing_mut().slider_width = (ui.available_width() - 130.0).max(120.0);
+                ui.add(
+                    egui::Slider::new(&mut app.weather_intensity, 0.1..=1.0)
+                        .show_value(false),
+                );
+                ui.label(
+                    RichText::new(format!(
+                        "{}%",
+                        (app.weather_intensity * 100.0).round() as u32
+                    ))
+                    .small()
+                    .color(c32(theme.accent)),
+                );
+            });
+        }
+    });
+}
+
+fn weather_card(ui: &mut Ui, option: Weather, active: bool, theme: &Theme) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(132.0, 74.0), Sense::click());
+    let hovered = response.hovered();
+    let painter = ui.painter();
+    let bg = if active {
+        c32a(theme.accent, 0.18)
+    } else if hovered {
+        c32a(theme.widget_hover, 0.72)
+    } else {
+        c32a(theme.widget_bg, 0.5)
+    };
+    painter.rect_filled(rect, 14.0, bg);
+    painter.rect_stroke(
+        rect,
+        14.0,
+        Stroke::new(
+            if active { 1.6_f32 } else { 1.0_f32 },
+            if active {
+                c32(theme.accent)
+            } else {
+                c32a(theme.border, 0.8)
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let icon_center = pos2(rect.center().x, rect.top() + 25.0);
+    let fg = if active {
+        c32(theme.accent)
+    } else {
+        c32(theme.text_muted)
+    };
+    match option {
+        Weather::Off => {
+            // A simple sun disc.
+            painter.circle_stroke(icon_center, 8.0, Stroke::new(1.8_f32, fg));
+            for i in 0..8 {
+                let a = i as f32 * std::f32::consts::TAU / 8.0;
+                let (sin, cos) = a.sin_cos();
+                painter.line_segment(
+                    [
+                        icon_center + vec2(cos, sin) * 11.0,
+                        icon_center + vec2(cos, sin) * 14.5,
+                    ],
+                    Stroke::new(1.6_f32, fg),
+                );
+            }
+        }
+        Weather::Rain => {
+            // Cloud outline + three slanted drops.
+            painter.circle_filled(icon_center + vec2(-6.0, -2.0), 6.5, fg);
+            painter.circle_filled(icon_center + vec2(2.0, -5.0), 8.0, fg);
+            painter.circle_filled(icon_center + vec2(8.0, -1.0), 5.5, fg);
+            painter.rect_filled(
+                egui::Rect::from_center_size(icon_center + vec2(1.0, 1.5), vec2(22.0, 7.0)),
+                3.0,
+                fg,
+            );
+            for dx in [-7.0, 0.0, 7.0] {
+                let top = icon_center + vec2(dx + 2.0, 6.0);
+                painter.line_segment([top, top + vec2(-3.0, 7.0)], Stroke::new(1.8_f32, fg));
+            }
+        }
+        Weather::Snow => {
+            for i in 0..3 {
+                let a = i as f32 * std::f32::consts::PI / 3.0;
+                let dir = vec2(a.cos(), a.sin());
+                painter.line_segment(
+                    [icon_center - dir * 11.0, icon_center + dir * 11.0],
+                    Stroke::new(1.7_f32, fg),
+                );
+            }
+            painter.circle_filled(icon_center, 2.4, fg);
+        }
+    }
+    painter.text(
+        pos2(rect.center().x, rect.bottom() - 15.0),
+        Align2::CENTER_CENTER,
+        option.label(),
+        FontId::proportional(11.5),
+        if active {
+            c32(theme.text)
+        } else {
+            c32(theme.text_muted)
+        },
+    );
+    response
 }
 
 fn rgba_editor(ui: &mut Ui, label: &str, color: &mut Rgba) {
@@ -275,16 +526,310 @@ fn rgba_editor(ui: &mut Ui, label: &str, color: &mut Rgba) {
     });
 }
 
-fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+/// Simple visual theme editor: name, palette, radius/opacity and overlay
+/// effects, plus an advanced TOML card below.
+fn custom_theme_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    editor_palette_card(app, ui, theme);
+    ui.add_space(10.0);
+    editor_effects_card(app, ui, theme);
+    ui.add_space(10.0);
+    toml_card(app, ui, theme);
+}
+
+fn editor_palette_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    let mut changed = false;
+    card(theme).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            let (badge, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
+            ui.painter()
+                .circle_filled(badge.center(), 14.0, c32a(theme.accent, 0.16));
+            paint_icon(ui.painter(), badge.shrink(7.0), Icon::Palette, c32(theme.accent));
+            ui.add_space(2.0);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new("Простой редактор темы")
+                        .strong()
+                        .color(c32(theme.text)),
+                );
+                ui.label(
+                    RichText::new(
+                        "Меняйте цвета и параметры — окно обновляется сразу. Чтобы взять готовую основу, выберите тему во вкладке «Все темы» и вернитесь сюда.",
+                    )
+                    .small()
+                    .color(c32(theme.text_muted)),
+                );
+            });
+        });
+        ui.add_space(10.0);
+
+        // Name.
+        ui.label(
+            RichText::new("Название темы")
+                .small()
+                .color(c32(theme.text_muted)),
+        );
+        let name_resp = ui.add(
+            TextEdit::singleline(&mut app.theme.name)
+                .desired_width(280.0)
+                .hint_text("Моя тема"),
+        );
+        if name_resp.changed() {
+            changed = true;
+        }
+        ui.add_space(10.0);
+
+        // Palette in two columns.
+        ui.label(
+            RichText::new("Цвета")
+                .small()
+                .strong()
+                .color(c32(theme.text_muted)),
+        );
+        ui.add_space(4.0);
+        let col_w = ((ui.available_width() - 10.0) / 2.0).max(180.0);
+        egui::Grid::new("theme-palette-grid")
+            .num_columns(2)
+            .spacing([10.0, 8.0])
+            .show(ui, |ui| {
+                changed |= color_tile(ui, "Фон окна", &mut app.theme.window_bg, theme, col_w);
+                changed |= color_tile(
+                    ui,
+                    "Фон окна (альт.)",
+                    &mut app.theme.window_bg_alt,
+                    theme,
+                    col_w,
+                );
+                ui.end_row();
+                changed |= color_tile(ui, "Панели", &mut app.theme.panel_bg, theme, col_w);
+                changed |= color_tile(ui, "Текст", &mut app.theme.text, theme, col_w);
+                ui.end_row();
+                changed |= color_tile(
+                    ui,
+                    "Приглушённый текст",
+                    &mut app.theme.text_muted,
+                    theme,
+                    col_w,
+                );
+                changed |= color_tile(ui, "Акцент", &mut app.theme.accent, theme, col_w);
+                ui.end_row();
+                changed |= color_tile(
+                    ui,
+                    "Текст на акценте",
+                    &mut app.theme.on_accent,
+                    theme,
+                    col_w,
+                );
+                changed |= color_tile(ui, "Виджеты", &mut app.theme.widget_bg, theme, col_w);
+                ui.end_row();
+                changed |= color_tile(
+                    ui,
+                    "Виджеты (наведение)",
+                    &mut app.theme.widget_hover,
+                    theme,
+                    col_w,
+                );
+                changed |= color_tile(ui, "Рамки", &mut app.theme.border, theme, col_w);
+                ui.end_row();
+                changed |= color_tile(ui, "Выделение", &mut app.theme.selection, theme, col_w);
+                changed |= color_tile(
+                    ui,
+                    "Дорожка прогресса",
+                    &mut app.theme.progress_track,
+                    theme,
+                    col_w,
+                );
+                ui.end_row();
+            });
+        ui.add_space(12.0);
+
+        // Geometry and opacity.
+        ui.label(
+            RichText::new("Форма")
+                .small()
+                .strong()
+                .color(c32(theme.text_muted)),
+        );
+        ui.add_space(4.0);
+        changed |= slider_row(
+            ui,
+            "Скругление углов",
+            "0 — острые карточки, 24 — максимально мягкие",
+            &mut app.theme.radius,
+            0.0..=24.0,
+            |v| format!("{:.0} px", v.round()),
+            theme,
+        );
+        changed |= slider_row(
+            ui,
+            "Прозрачность панелей",
+            "Насколько плотно панели перекрывают фон",
+            &mut app.theme.opacity,
+            0.3..=1.0,
+            |v| format!("{}%", (v * 100.0).round() as u32),
+            theme,
+        );
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if primary_button(ui, "Сохранить как свою тему", theme).clicked() {
+                changed = true;
+                app.apply_custom_theme(app.theme.clone());
+                app.save_settings_now();
+                app.notify("Своя тема сохранена");
+            }
+            if ghost_button(ui, "Сбросить к «Тёмной»", theme).clicked() {
+                app.select_builtin_theme(BuiltinTheme::Dark);
+                app.theme_id = "custom".to_string();
+                app.theme_toml = app.theme.to_toml().unwrap_or_default();
+                changed = false;
+                app.notify("Редактор сброшен к тёмной теме");
+            }
+        });
+    });
+    if changed {
+        app.apply_custom_theme(app.theme.clone());
+    }
+}
+
+fn color_tile(ui: &mut Ui, label: &str, color: &mut Rgba, theme: &Theme, width: f32) -> bool {
+    let mut changed = false;
+    egui::Frame::new()
+        .fill(c32a(theme.widget_bg, 0.55))
+        .stroke(Stroke::new(1.0_f32, c32a(theme.border, 0.65)))
+        .corner_radius(11.0)
+        .inner_margin(egui::Margin::symmetric(10, 7))
+        .show(ui, |ui| {
+            ui.set_width((width - 22.0).max(120.0));
+            ui.horizontal(|ui| {
+                let mut egui_color = c32(*color);
+                ui.scope(|ui| {
+                    ui.spacing_mut().interact_size = vec2(32.0, 32.0);
+                    if ui.color_edit_button_srgba(&mut egui_color).changed() {
+                        *color = Rgba::new(egui_color.r(), egui_color.g(), egui_color.b(), color.a);
+                        changed = true;
+                    }
+                });
+                ui.add_space(4.0);
+                ui.vertical(|ui| {
+                    ui.add_space(1.0);
+                    ui.label(
+                        RichText::new(label)
+                            .strong()
+                            .size(12.5)
+                            .color(c32(theme.text)),
+                    );
+                    ui.label(
+                        RichText::new(color.to_hex())
+                            .small()
+                            .monospace()
+                            .color(c32(theme.text_muted)),
+                    );
+                });
+            });
+        });
+    changed
+}
+
+fn editor_effects_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    let mut changed = false;
     card(theme).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.label(
-            RichText::new("Своя тема (TOML)")
+            RichText::new("Эффекты оверлея и стекла")
                 .strong()
                 .color(c32(theme.text)),
         );
         ui.label(
-            RichText::new("Экспортируйте текущую тему, измените цвета и примените обратно.")
+            RichText::new("Для «просто тёмной» темы всё можно выключить.")
+                .small()
+                .color(c32(theme.text_muted)),
+        );
+        ui.add_space(8.0);
+        let gap = 10.0;
+        let width = ((ui.available_width() - gap) / 2.0).max(180.0);
+        let mut effects = app.theme.overlay;
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if toggle_tile(
+                    ui,
+                    "Свечение",
+                    "мягкий ореол вокруг карточки",
+                    &mut effects.glow,
+                    theme,
+                    Icon::Spark,
+                    width,
+                    56.0,
+                )
+                .clicked()
+                {
+                    changed = true;
+                }
+                if toggle_tile(
+                    ui,
+                    "Неон",
+                    "яркая акцентная рамка",
+                    &mut effects.neon,
+                    theme,
+                    Icon::Sliders,
+                    width,
+                    56.0,
+                )
+                .clicked()
+                {
+                    changed = true;
+                }
+            });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if toggle_tile(
+                    ui,
+                    "Матовое стекло",
+                    "полупрозрачный фон и блик",
+                    &mut effects.blur,
+                    theme,
+                    Icon::Overlay,
+                    width,
+                    56.0,
+                )
+                .clicked()
+                {
+                    changed = true;
+                }
+                if toggle_tile(
+                    ui,
+                    "Пиксельная рамка",
+                    "уголки в стиле 8-бит",
+                    &mut effects.pixel_frame,
+                    theme,
+                    Icon::Expand,
+                    width,
+                    56.0,
+                )
+                .clicked()
+                {
+                    changed = true;
+                }
+            });
+        });
+        app.theme.overlay = effects;
+    });
+    if changed {
+        app.apply_custom_theme(app.theme.clone());
+    }
+}
+
+fn toml_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
+    card(theme).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(
+            RichText::new("Дополнительно: тема в TOML")
+                .strong()
+                .color(c32(theme.text)),
+        );
+        ui.label(
+            RichText::new("Экспортируйте текущую тему, отредактируйте текст и примените обратно.")
                 .small()
                 .color(c32(theme.text_muted)),
         );
@@ -292,7 +837,7 @@ fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
         ui.add(
             TextEdit::multiline(&mut app.theme_toml)
                 .code_editor()
-                .desired_rows(8)
+                .desired_rows(7)
                 .desired_width(f32::INFINITY)
                 .hint_text("name = \"Моя тема\"\nwindow_bg = \"#0A0716\"\n..."),
         );
@@ -312,9 +857,7 @@ fn toml_editor(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             if primary_button(ui, "Применить TOML", theme).clicked() {
                 match Theme::from_toml(&app.theme_toml) {
                     Ok(parsed) => {
-                        let parsed = parsed.sanitized();
-                        app.theme = parsed;
-                        app.theme_id = "custom".to_string();
+                        app.apply_custom_theme(parsed);
                         app.notify("Пользовательская тема применена");
                     }
                     Err(error) => app.notify_error(format!("Ошибка темы: {error}")),

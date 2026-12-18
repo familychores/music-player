@@ -2,28 +2,36 @@
 //!
 //! The overlay is a second viewport of the same process
 //! (`Context::show_viewport_deferred`), sharing state with the main window
-//! through [`OverlayShared`]. It redraws once per second (plus on input
-//! events), so it does not burn CPU/GPU while games are running.
-//!
-//! Theme-driven card effects: glow, blur (frosted), neon and a pixel frame.
+//! through [`OverlayShared`]. It is pinned to the top-center of the primary
+//! monitor and shows a compact theme-aware frosted-glass pill with cover art,
+//! title, artist, progress line, transport and volume. Theme-driven effects:
+//! glow, blur (frosted), neon and a pixel frame.
 
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use egui::{
-    pos2, vec2, Align, Align2, CentralPanel, Color32, FontId, Frame, Layout, Painter, Pos2, Rect,
-    RichText, Sense, Shape, Slider, Stroke, StrokeKind, Ui, UiBuilder, ViewportBuilder,
-    ViewportCommand, ViewportId, WindowLevel,
+    pos2, vec2, CentralPanel, Color32, FontId, Frame, Layout, Painter, Pos2, Rect, RichText, Sense,
+    Shape, Stroke, StrokeKind, TextureHandle, Ui, UiBuilder, ViewportBuilder, ViewportCommand,
+    ViewportId, WindowLevel,
 };
 use mp_theme::{Rgba, Theme};
 
 /// Hash key of the overlay viewport id.
 pub const VIEWPORT_KEY: &str = "music-player-overlay";
-/// Size of the overlay window: width, height (points).
-pub const OVERLAY_SIZE: [f32; 2] = [360.0, 138.0];
-/// The overlay repaints at most this often.
+/// Size of the compact overlay pill: width, height (points).
+pub const COMPACT_SIZE: [f32; 2] = [420.0, 68.0];
+/// Distance from the top edge of the monitor (points).
+pub const TOP_MARGIN: f32 = 12.0;
+/// The overlay repaints at most this often while idle/paused.
 pub const REDRAW_INTERVAL: Duration = Duration::from_secs(1);
+/// Faster repaint cadence while playing so the progress stays alive.
+pub const PLAYING_REDRAW_INTERVAL: Duration = Duration::from_millis(140);
+/// Minimum time between forced re-pinning requests to the window manager.
+const PIN_RETRY: Duration = Duration::from_millis(400);
+/// How long the window position must stay unchanged before it becomes the pin anchor.
+const PIN_SETTLE: Duration = Duration::from_millis(350);
 
 /// Returns the overlay [`ViewportId`].
 pub fn viewport_id() -> ViewportId {
@@ -49,8 +57,6 @@ pub struct OverlayConfig {
     pub visible: bool,
     /// When enabled, all mouse input passes through the overlay to windows below.
     pub click_through: bool,
-    /// Outer top-left position of the overlay window.
-    pub position: Option<[f32; 2]>,
     /// Card opacity, `0.3..=1.0`.
     pub opacity: f32,
 }
@@ -60,7 +66,6 @@ impl Default for OverlayConfig {
         Self {
             visible: false,
             click_through: false,
-            position: None,
             opacity: 0.92,
         }
     }
@@ -74,10 +79,10 @@ pub enum OverlayAction {
     Prev,
     Volume(f32),
     ToggleMute,
+    /// Seek to an absolute position in seconds.
+    Seek(f64),
     /// User closed the overlay window.
     Close,
-    /// The overlay window was moved (outer top-left, points).
-    Moved([f32; 2]),
 }
 
 /// State shared between the main window and the overlay viewport.
@@ -85,7 +90,11 @@ pub struct OverlayShared {
     pub model: Mutex<OverlayModel>,
     pub theme: Mutex<Theme>,
     pub config: Mutex<OverlayConfig>,
-    last_outer: Mutex<Option<[f32; 2]>>,
+    pin_anchor: Mutex<Option<[f32; 2]>>,
+    pin_seen: Mutex<Option<(Instant, [f32; 2])>>,
+    pin_last_cmd: Mutex<Option<Instant>>,
+    cover: Mutex<Option<TextureHandle>>,
+    cover_key: Mutex<Option<String>>,
 }
 
 impl OverlayShared {
@@ -94,7 +103,11 @@ impl OverlayShared {
             model: Mutex::new(model),
             theme: Mutex::new(theme),
             config: Mutex::new(config),
-            last_outer: Mutex::new(None),
+            pin_anchor: Mutex::new(None),
+            pin_seen: Mutex::new(None),
+            pin_last_cmd: Mutex::new(None),
+            cover: Mutex::new(None),
+            cover_key: Mutex::new(None),
         })
     }
 
@@ -115,6 +128,20 @@ impl OverlayShared {
         if let Ok(mut c) = self.config.lock() {
             *c = config;
         }
+    }
+
+    /// Supplies the cover texture for the current track. Pass `None` to clear.
+    pub fn set_cover(&self, key: Option<String>, texture: Option<TextureHandle>) {
+        if let Ok(mut k) = self.cover_key.lock() {
+            *k = key;
+        }
+        if let Ok(mut c) = self.cover.lock() {
+            *c = texture;
+        }
+    }
+
+    fn cover_texture(&self) -> Option<TextureHandle> {
+        self.cover.lock().ok().and_then(|c| c.clone())
     }
 }
 
@@ -184,7 +211,6 @@ pub fn draw_transport_icon(painter: &Painter, rect: Rect, icon: TransportIcon, c
             painter.rect_filled(bar, s * 0.03, color);
         }
         TransportIcon::Volume | TransportIcon::Mute => {
-            // Speaker body.
             let body = Rect::from_center_size(c + vec2(-s * 0.22, 0.0), vec2(s * 0.22, s * 0.3));
             painter.rect_filled(body, s * 0.03, color);
             let cone = [
@@ -200,7 +226,6 @@ pub fn draw_transport_icon(painter: &Painter, rect: Rect, icon: TransportIcon, c
                 painter.line_segment([x0, x1], stroke);
                 painter.line_segment([pos2(x1.x, x0.y), pos2(x0.x, x1.y)], stroke);
             } else {
-                // Two sound arcs to the right of the speaker.
                 for (radius, width) in [(s * 0.2, 1.6_f32), (s * 0.34, 1.6_f32)] {
                     let center = c + vec2(s * 0.02, 0.0);
                     let pts: Vec<Pos2> = (-4..=4)
@@ -234,37 +259,51 @@ fn tint(c: Rgba, opacity: f32) -> Color32 {
     )
 }
 
+fn with_alpha(color: Color32, alpha: f32) -> Color32 {
+    Color32::from_rgba_unmultiplied(
+        color.r(),
+        color.g(),
+        color.b(),
+        (alpha.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
 /// Paints the overlay card background with the theme's overlay effects.
-fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32) {
-    let card = full.shrink(6.0);
-    let radius = theme.radius.clamp(4.0, 24.0);
+fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32, radius: f32) {
+    let card = full.shrink(7.0);
+    let radius = radius.clamp(10.0, 32.0);
 
     if theme.overlay.glow {
-        for i in (1..=5).rev() {
-            let spread = i as f32 * 1.8;
+        for i in (1..=6).rev() {
+            let spread = i as f32 * 2.0;
             painter.rect_filled(
                 card.expand(spread),
                 radius + spread,
-                tint(theme.accent, opacity * 0.055),
+                tint(theme.accent, opacity * 0.038),
             );
         }
     }
 
-    let bg_alpha = if theme.overlay.blur { 0.66 } else { 0.94 };
+    let bg_alpha = if theme.overlay.blur { 0.68 } else { 0.94 };
     painter.rect_filled(card, radius, tint(theme.panel_bg, opacity * bg_alpha));
 
     if theme.overlay.blur {
-        // Frosted glass approximation: lighter sheen on the top half and a
-        // soft inner vignette instead of a real backdrop blur.
+        // Frosted glass: soft top sheen plus a brighter inner rim.
         let top = Rect::from_min_max(
             card.min,
-            pos2(card.max.x, card.min.y + card.height() * 0.45),
+            pos2(card.max.x, card.min.y + card.height() * 0.46),
         );
-        painter.rect_filled(top, radius, tint(theme.window_bg_alt, opacity * 0.35));
-        painter.rect_filled(
-            card.shrink(1.0),
-            radius - 1.0,
-            tint(theme.panel_bg, opacity * 0.35),
+        painter.rect_filled(top, radius, tint(theme.window_bg_alt, opacity * 0.30));
+        let sheen = Rect::from_min_max(
+            pos2(card.left() + 10.0, card.top() + 1.5),
+            pos2(card.right() - 10.0, card.top() + 16.0),
+        );
+        painter.rect_filled(sheen, radius * 0.5, tint(theme.text, opacity * 0.055));
+        painter.rect_stroke(
+            card.shrink(1.5),
+            radius - 1.5,
+            Stroke::new(1.0_f32, tint(theme.text, opacity * 0.13)),
+            StrokeKind::Inside,
         );
     }
 
@@ -285,79 +324,71 @@ fn draw_card(painter: &Painter, full: Rect, theme: &Theme, opacity: f32) {
         painter.rect_stroke(
             card,
             radius,
-            Stroke::new(1.0_f32, tint(theme.border, opacity)),
+            Stroke::new(1.0_f32, tint(theme.border, opacity * 0.9)),
             StrokeKind::Inside,
         );
     }
 
     if theme.overlay.pixel_frame {
-        // Staircase pixel corners drawn with rect_filled.
         let px = 4.0;
         let color = tint(theme.accent, opacity);
         let c = card.shrink(3.0);
         for i in 0..3 {
             let off = i as f32 * px;
-            // top-left
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.min.x + off, c.min.y), vec2(px, px)),
-                0.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.min.x, c.min.y + off), vec2(px, px)),
-                0.0,
-                color,
-            );
-            // top-right
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.max.x - off - px, c.min.y), vec2(px, px)),
-                0.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.max.x - px, c.min.y + off), vec2(px, px)),
-                0.0,
-                color,
-            );
-            // bottom-left
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.min.x + off, c.max.y - px), vec2(px, px)),
-                0.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.min.x, c.max.y - off - px), vec2(px, px)),
-                0.0,
-                color,
-            );
-            // bottom-right
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.max.x - off - px, c.max.y - px), vec2(px, px)),
-                0.0,
-                color,
-            );
-            painter.rect_filled(
-                Rect::from_min_size(pos2(c.max.x - px, c.max.y - off - px), vec2(px, px)),
-                0.0,
-                color,
-            );
+            for (x, y) in [
+                (c.min.x + off, c.min.y),
+                (c.min.x, c.min.y + off),
+                (c.max.x - off - px, c.min.y),
+                (c.max.x - px, c.min.y + off),
+                (c.min.x + off, c.max.y - px),
+                (c.min.x, c.max.y - off - px),
+                (c.max.x - off - px, c.max.y - px),
+                (c.max.x - px, c.max.y - off - px),
+            ] {
+                painter.rect_filled(Rect::from_min_size(pos2(x, y), vec2(px, px)), 0.0, color);
+            }
         }
     }
 }
 
-fn format_time(secs: f64) -> String {
-    let secs = secs.max(0.0);
-    let total = secs as u64;
-    format!("{}:{:02}", total / 60, total % 60)
+fn cover_uv(screen: egui::Vec2, image: egui::Vec2) -> Rect {
+    let screen_aspect = (screen.x / screen.y.max(1.0)).max(0.01);
+    let image_aspect = (image.x / image.y.max(1.0)).max(0.01);
+    if image_aspect > screen_aspect {
+        let w = screen_aspect / image_aspect;
+        let x0 = (1.0 - w) * 0.5;
+        Rect::from_min_max(pos2(x0, 0.0), pos2(x0 + w, 1.0))
+    } else {
+        let h = image_aspect / screen_aspect;
+        let y0 = (1.0 - h) * 0.5;
+        Rect::from_min_max(pos2(0.0, y0), pos2(1.0, y0 + h))
+    }
+}
+
+/// Top-center position of the overlay for a monitor of the given logical size.
+fn pinned_position(monitor: egui::Vec2) -> Option<[f32; 2]> {
+    (monitor.x > COMPACT_SIZE[0] && monitor.y > COMPACT_SIZE[1])
+        .then(|| [((monitor.x - COMPACT_SIZE[0]) * 0.5).max(0.0), TOP_MARGIN])
 }
 
 /// Draws the overlay window if `visible`; must be called from the main update.
 pub fn show(ctx: &egui::Context, shared: &Arc<OverlayShared>, actions: &Sender<OverlayAction>) {
     let config = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
     if !config.visible {
+        // Forget the anchor so the next show re-anchors a fresh window.
+        *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *shared.pin_seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return;
     }
-    let mut builder = ViewportBuilder::default()
+    let monitor = ctx.input(|i| i.viewport().monitor_size);
+    let Some(position) = monitor.and_then(pinned_position) else {
+        // Defer creation until the monitor size is known so the first
+        // placement is already the top-center anchor.
+        ctx.request_repaint();
+        return;
+    };
+    let size = COMPACT_SIZE;
+    let builder = ViewportBuilder::default()
         .with_title("Music Player Overlay")
         .with_decorations(false)
         .with_transparent(true)
@@ -366,259 +397,371 @@ pub fn show(ctx: &egui::Context, shared: &Arc<OverlayShared>, actions: &Sender<O
         // Never steal keyboard focus from a game when the overlay appears.
         .with_active(false)
         .with_resizable(false)
-        .with_inner_size(OVERLAY_SIZE)
-        .with_min_inner_size(OVERLAY_SIZE)
+        .with_inner_size(size)
+        .with_position(pos2(position[0], position[1]))
         .with_mouse_passthrough(config.click_through);
-    if let Some([x, y]) = config.position {
-        builder = builder.with_position(pos2(x, y));
-    }
     let shared = Arc::clone(shared);
     let actions = actions.clone();
     ctx.show_viewport_deferred(viewport_id(), builder, move |ctx, _class| {
         draw_overlay(ctx, &shared, &actions);
-        // Requirement: repaint once per second, not every frame.
-        ctx.request_repaint_after(REDRAW_INTERVAL);
+        let playing = shared
+            .model
+            .lock()
+            .map(|m| m.playing && m.has_track)
+            .unwrap_or(false);
+        let interval = if playing {
+            PLAYING_REDRAW_INTERVAL
+        } else {
+            REDRAW_INTERVAL
+        };
+        ctx.request_repaint_after(interval);
     });
 }
 
 fn draw_overlay(ctx: &egui::Context, shared: &OverlayShared, actions: &Sender<OverlayAction>) {
     let theme = shared.theme.lock().map(|t| t.clone()).unwrap_or_default();
+    let config = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
     let model = shared.model.lock().map(|m| m.clone()).unwrap_or_default();
-    let opacity = shared.config.lock().map(|c| c.opacity).unwrap_or(1.0);
+    let opacity = config.opacity;
 
-    // Track the window position so the app can persist it.
-    let outer = ctx.input(|i| i.viewport().outer_rect);
-    if let Some(outer) = outer {
-        let now = [outer.min.x, outer.min.y];
-        let moved = {
-            let mut last = shared.last_outer.lock().unwrap_or_else(|e| e.into_inner());
-            match *last {
-                Some(prev) if (prev[0] - now[0]).abs() > 0.5 || (prev[1] - now[1]).abs() > 0.5 => {
-                    *last = Some(now);
-                    true
-                }
-                None => {
-                    *last = Some(now);
-                    false
+    // Glue the window to the top-center of the primary monitor. The window
+    // manager may clamp the very first placement to the work area (below a
+    // top panel), so wait for the initial position to settle and remember it
+    // as the anchor; any later drift is snapped back to that anchor.
+    if let (Some(monitor), Some(outer)) = (
+        ctx.input(|i| i.viewport().monitor_size),
+        ctx.input(|i| i.viewport().outer_rect),
+    ) {
+        let actual = [outer.min.x, outer.min.y];
+        let centered_x = ((monitor.x - COMPACT_SIZE[0]) * 0.5).max(0.0);
+        let anchor = *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner());
+        let mut command = None;
+        if let Some(anchor) = anchor {
+            if (actual[0] - anchor[0]).abs() > 1.0 || (actual[1] - anchor[1]).abs() > 1.0 {
+                command = Some(anchor);
+            }
+        } else {
+            let mut seen = shared.pin_seen.lock().unwrap_or_else(|e| e.into_inner());
+            let settled = match *seen {
+                Some((at, prev))
+                    if (prev[0] - actual[0]).abs() <= 0.75
+                        && (prev[1] - actual[1]).abs() <= 0.75 =>
+                {
+                    at.elapsed() >= PIN_SETTLE
                 }
                 _ => false,
+            };
+            if settled {
+                let mut target = actual;
+                if (target[0] - centered_x).abs() > 1.0 {
+                    // Still off-center: nudge horizontally and wait again.
+                    target[0] = centered_x;
+                    command = Some(target);
+                    *seen = Some((Instant::now(), actual));
+                } else {
+                    *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner()) = Some(actual);
+                    *seen = None;
+                }
+            } else {
+                match *seen {
+                    Some((_, prev))
+                        if (prev[0] - actual[0]).abs() <= 0.75
+                            && (prev[1] - actual[1]).abs() <= 0.75 => {}
+                    _ => *seen = Some((Instant::now(), actual)),
+                }
             }
-        };
-        if moved {
-            let _ = actions.send(OverlayAction::Moved(now));
-            ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        if let Some(target) = command {
+            let mut last = shared
+                .pin_last_cmd
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let retry = last.is_none_or(|at| at.elapsed() >= PIN_RETRY);
+            if retry {
+                *last = Some(Instant::now());
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target[0], target[1])));
+            }
         }
     }
+
     if ctx.input(|i| i.viewport().close_requested()) {
         let _ = actions.send(OverlayAction::Close);
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
     CentralPanel::default().frame(Frame::NONE).show(ctx, |ui| {
-        overlay_ui(ui, &theme, &model, opacity, actions, ctx);
+        compact_ui(ui, &theme, &model, opacity, actions, ctx, shared);
     });
 }
 
-fn overlay_ui(
+fn send_action(actions: &Sender<OverlayAction>, ctx: &egui::Context, action: OverlayAction) {
+    let _ = actions.send(action);
+    ctx.request_repaint_of(ViewportId::ROOT);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_disc(
+    ui: &mut Ui,
+    painter: &Painter,
+    rect: Rect,
+    id: &str,
+    fill: Color32,
+    stroke: Option<Stroke>,
+    icon: TransportIcon,
+    icon_color: Color32,
+    enabled: bool,
+) -> bool {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui.interact(rect, ui.id().with(id), sense);
+    let hovered = resp.hovered() && enabled;
+    let center = rect.center();
+    let radius = rect.width().min(rect.height()) * 0.5;
+    if hovered {
+        painter.circle_filled(center, radius + 3.0, with_alpha(icon_color, 0.12));
+    }
+    painter.circle_filled(center, radius, fill);
+    if let Some(stroke) = stroke {
+        painter.circle_stroke(center, radius, stroke);
+    }
+    draw_transport_icon(painter, rect.shrink(rect.width() * 0.28), icon, icon_color);
+    resp.clicked() && enabled
+}
+
+fn paint_cover(
+    painter: &Painter,
+    rect: Rect,
+    radius: f32,
+    texture: Option<&TextureHandle>,
+    theme: &Theme,
+    opacity: f32,
+) {
+    // Fallback tile: theme background with a music note.
+    painter.rect_filled(rect, radius, tint(theme.widget_bg, opacity));
+    if let Some(texture) = texture {
+        let uv = cover_uv(rect.size(), texture.size_vec2());
+        let mut mesh = egui::Mesh::with_texture(texture.id());
+        mesh.add_rect_with_uv(rect, uv, Color32::WHITE);
+        painter.add(Shape::mesh(mesh));
+    } else {
+        let c = rect.center();
+        let s = rect.width() * 0.42;
+        let color = tint(theme.accent, opacity * 0.85);
+        painter.circle_filled(c + vec2(-s * 0.28, s * 0.30), s * 0.20, color);
+        painter.circle_filled(c + vec2(s * 0.28, s * 0.20), s * 0.20, color);
+        painter.line_segment(
+            [
+                c + vec2(-s * 0.08, s * 0.30),
+                c + vec2(-s * 0.08, -s * 0.38),
+            ],
+            Stroke::new((s * 0.10).max(1.5), color),
+        );
+        painter.line_segment(
+            [c + vec2(s * 0.48, s * 0.20), c + vec2(s * 0.48, -s * 0.48)],
+            Stroke::new((s * 0.10).max(1.5), color),
+        );
+        painter.line_segment(
+            [
+                c + vec2(-s * 0.08, -s * 0.38),
+                c + vec2(s * 0.48, -s * 0.48),
+            ],
+            Stroke::new((s * 0.10).max(1.5), color),
+        );
+    }
+    painter.rect_stroke(
+        rect,
+        radius,
+        Stroke::new(1.0_f32, tint(theme.text, opacity * 0.16)),
+        StrokeKind::Inside,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compact_ui(
     ui: &mut Ui,
     theme: &Theme,
     model: &OverlayModel,
     opacity: f32,
     actions: &Sender<OverlayAction>,
     ctx: &egui::Context,
+    shared: &OverlayShared,
 ) {
     let full = ui.max_rect();
     let painter = ui.painter().clone();
-    draw_card(&painter, full, theme, opacity);
+    draw_card(&painter, full, theme, opacity, 24.0);
 
-    let card = full.shrink(6.0);
-    let content = card.shrink2(vec2(14.0, 9.0));
-    let x0 = content.min.x;
-    let width = content.width();
+    let card = full.shrink(7.0);
+    let content = card.shrink2(vec2(12.0, 9.0));
     let text = tint(theme.text, opacity);
     let muted = tint(theme.text_muted, opacity);
     let accent = tint(theme.accent, opacity);
-    let y = content.min.y;
+    let on_accent = tint(theme.on_accent, opacity);
+    let has_track = model.has_track;
 
-    let bg = tint(theme.widget_bg, opacity);
-    let hover_bg = tint(theme.widget_hover, opacity);
-
-    // --- Title row (drag handle) ---
-    let title_rect = Rect::from_min_size(pos2(x0, y), vec2(width - 22.0, 19.0));
-    let drag = ui.interact(
-        title_rect,
-        ui.id().with("overlay-drag"),
-        Sense::click_and_drag(),
+    // Cover thumbnail.
+    let cover_rect = Rect::from_min_size(content.min + vec2(0.0, 2.0), vec2(36.0, 36.0));
+    paint_cover(
+        &painter,
+        cover_rect,
+        9.0,
+        shared.cover_texture().as_ref(),
+        theme,
+        opacity,
     );
-    if drag.drag_started() {
-        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
-    }
-    let title = if model.has_track && !model.title.is_empty() {
+
+    // Text block leaves room for the controls on the right.
+    let controls_left = content.right() - 130.0;
+    let title = if has_track && !model.title.is_empty() {
         model.title.as_str()
     } else {
         "Ничего не играет"
     };
+    let artist = if has_track && !model.artist.is_empty() {
+        model.artist.as_str()
+    } else {
+        "—"
+    };
+    let text_x = cover_rect.right() + 10.0;
+    let text_w = (controls_left - text_x).max(40.0);
+    let title_rect = Rect::from_min_size(pos2(text_x, content.top() + 1.0), vec2(text_w, 19.0));
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(title_rect)
-            .layout(Layout::left_to_right(Align::Center)),
+            .layout(Layout::left_to_right(egui::Align::Center)),
         |ui| {
             ui.add(
                 egui::Label::new(
                     RichText::new(title)
                         .color(text)
-                        .font(FontId::proportional(15.0)),
+                        .font(FontId::proportional(13.5))
+                        .strong(),
                 )
                 .truncate(),
             );
         },
     );
-
-    // Close button.
-    let close_rect = Rect::from_min_size(pos2(content.max.x - 18.0, y), vec2(18.0, 18.0));
-    let close = ui.interact(close_rect, ui.id().with("overlay-close"), Sense::click());
-    if close.hovered() {
-        painter.rect_filled(close_rect, 4.0, hover_bg);
-    }
-    draw_transport_icon(
-        &painter,
-        close_rect.shrink(2.0),
-        TransportIcon::Close,
-        muted,
-    );
-    if close.clicked() {
-        let _ = actions.send(OverlayAction::Close);
-        ctx.request_repaint_of(ViewportId::ROOT);
-    }
-
-    // --- Artist + time ---
-    let artist_y = y + 20.0;
-    let time_text = if model.has_track && model.duration > 0.0 {
-        format!(
-            "{} / {}",
-            format_time(model.position),
-            format_time(model.duration)
-        )
-    } else {
-        String::new()
-    };
-    let time_w = 78.0;
-    let artist_rect = Rect::from_min_size(pos2(x0, artist_y), vec2(width - time_w, 15.0));
+    let artist_rect = Rect::from_min_size(pos2(text_x, content.top() + 19.0), vec2(text_w, 16.0));
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(artist_rect)
-            .layout(Layout::left_to_right(Align::Center)),
+            .layout(Layout::left_to_right(egui::Align::Center)),
         |ui| {
-            let artist = if model.artist.is_empty() {
-                "—"
-            } else {
-                model.artist.as_str()
-            };
             ui.add(
                 egui::Label::new(
                     RichText::new(artist)
                         .color(muted)
-                        .font(FontId::proportional(12.0)),
+                        .font(FontId::proportional(11.0)),
                 )
                 .truncate(),
             );
         },
     );
-    painter.text(
-        pos2(content.max.x, artist_y + 7.5),
-        Align2::RIGHT_CENTER,
-        time_text,
-        FontId::proportional(11.0),
-        muted,
-    );
 
-    // --- Progress bar ---
-    let bar_y = y + 42.0;
-    let bar = Rect::from_min_size(pos2(x0, bar_y), vec2(width, 4.0));
-    painter.rect_filled(bar, 2.0, tint(theme.progress_track, opacity));
+    // Thin clickable progress line at the bottom.
     let frac = if model.duration > 0.0 {
         (model.position / model.duration).clamp(0.0, 1.0) as f32
     } else {
         0.0
     };
-    if frac > 0.0 {
-        let fill = Rect::from_min_size(bar.min, vec2((bar.width() * frac).max(2.0), bar.height()));
-        painter.rect_filled(fill, 2.0, accent);
-    }
-
-    // --- Controls ---
-    let ctrl_y = bar_y + 10.0;
-    let btn = |i: usize| -> Rect {
-        Rect::from_min_size(pos2(x0 + i as f32 * 29.0, ctrl_y), vec2(26.0, 26.0))
-    };
-    let buttons = [
-        (TransportIcon::Prev, OverlayAction::Prev),
-        (
-            if model.playing {
-                TransportIcon::Pause
-            } else {
-                TransportIcon::Play
-            },
-            OverlayAction::TogglePlay,
-        ),
-        (TransportIcon::Next, OverlayAction::Next),
-    ];
-    for (i, (icon, action)) in buttons.iter().enumerate() {
-        let r = btn(i);
-        let resp = ui.interact(r, ui.id().with(("overlay-btn", i)), Sense::click());
-        let enabled = model.has_track || matches!(action, OverlayAction::TogglePlay);
-        let fill = if resp.hovered() && enabled {
-            hover_bg
+    let line = Rect::from_min_max(
+        pos2(text_x, content.bottom() - 5.0),
+        pos2(controls_left, content.bottom() - 2.0),
+    );
+    let line_resp = ui.interact(
+        line.expand2(vec2(0.0, 4.0)),
+        ui.id().with("overlay-progress"),
+        if has_track && model.duration > 0.0 {
+            Sense::click_and_drag()
         } else {
-            bg
-        };
-        painter.rect_filled(r, 6.0, fill);
-        let icon_color = if enabled { text } else { muted };
-        draw_transport_icon(&painter, r.shrink(5.0), *icon, icon_color);
-        if resp.clicked() && enabled {
-            let _ = actions.send(action.clone());
-            ctx.request_repaint_of(ViewportId::ROOT);
+            Sense::hover()
+        },
+    );
+    painter.rect_filled(line, 1.5, tint(theme.progress_track, opacity));
+    if frac > 0.0 {
+        painter.rect_filled(
+            Rect::from_min_size(line.min, vec2(line.width() * frac, line.height())),
+            1.5,
+            accent,
+        );
+    }
+    if has_track && model.duration > 0.0 && (line_resp.clicked() || line_resp.dragged()) {
+        if let Some(pos) = line_resp.interact_pointer_pos() {
+            let seek = ((pos.x - line.left()) / line.width().max(1.0)).clamp(0.0, 1.0);
+            send_action(
+                actions,
+                ctx,
+                OverlayAction::Seek(f64::from(seek) * model.duration),
+            );
         }
     }
 
-    // Mute button + volume slider.
-    let mute_rect = btn(3);
-    let mute_resp = ui.interact(mute_rect, ui.id().with("overlay-mute"), Sense::click());
-    let mute_icon = if model.muted {
-        TransportIcon::Mute
-    } else {
-        TransportIcon::Volume
-    };
-    painter.rect_filled(
-        mute_rect,
-        6.0,
-        if mute_resp.hovered() { hover_bg } else { bg },
-    );
-    draw_transport_icon(&painter, mute_rect.shrink(4.0), mute_icon, text);
-    if mute_resp.clicked() {
-        let _ = actions.send(OverlayAction::ToggleMute);
-        ctx.request_repaint_of(ViewportId::ROOT);
+    // Right-hand controls: prev, play, next, close.
+    let cy = content.center().y;
+    let close_rect = Rect::from_center_size(pos2(controls_left + 11.0, cy), vec2(22.0, 22.0));
+    let prev_rect = Rect::from_center_size(pos2(controls_left + 40.0, cy), vec2(26.0, 26.0));
+    let play_rect = Rect::from_center_size(pos2(controls_left + 76.0, cy), vec2(34.0, 34.0));
+    let next_rect = Rect::from_center_size(pos2(controls_left + 112.0, cy), vec2(26.0, 26.0));
+
+    if paint_disc(
+        ui,
+        &painter,
+        prev_rect,
+        "overlay-prev",
+        Color32::TRANSPARENT,
+        None,
+        TransportIcon::Prev,
+        if has_track { text } else { muted },
+        has_track,
+    ) {
+        send_action(actions, ctx, OverlayAction::Prev);
+    }
+    if paint_disc(
+        ui,
+        &painter,
+        play_rect,
+        "overlay-play",
+        accent,
+        None,
+        if model.playing {
+            TransportIcon::Pause
+        } else {
+            TransportIcon::Play
+        },
+        on_accent,
+        true,
+    ) {
+        send_action(actions, ctx, OverlayAction::TogglePlay);
+    }
+    if paint_disc(
+        ui,
+        &painter,
+        next_rect,
+        "overlay-next",
+        Color32::TRANSPARENT,
+        None,
+        TransportIcon::Next,
+        if has_track { text } else { muted },
+        has_track,
+    ) {
+        send_action(actions, ctx, OverlayAction::Next);
     }
 
-    let slider_x = x0 + 4.0 * 29.0 + 4.0;
-    let slider_rect = Rect::from_min_size(
-        pos2(slider_x, ctrl_y),
-        vec2((content.max.x - slider_x).max(10.0), 26.0),
+    let close_resp = ui.interact(close_rect, ui.id().with("overlay-close"), Sense::click());
+    if close_resp.hovered() {
+        painter.circle_filled(close_rect.center(), 11.0, with_alpha(muted, 0.18));
+    }
+    draw_transport_icon(
+        &painter,
+        close_rect.shrink(4.0),
+        TransportIcon::Close,
+        if close_resp.hovered() { text } else { muted },
     );
-    let mut volume = model.volume.clamp(0.0, 1.0);
-    ui.scope_builder(
-        UiBuilder::new()
-            .max_rect(slider_rect)
-            .layout(Layout::left_to_right(Align::Center)),
-        |ui| {
-            ui.spacing_mut().slider_width = (slider_rect.width() - 12.0).clamp(40.0, 140.0);
-            let resp = ui.add(Slider::new(&mut volume, 0.0..=1.0).show_value(false));
-            if resp.changed() {
-                let _ = actions.send(OverlayAction::Volume(volume));
-                ctx.request_repaint_of(ViewportId::ROOT);
-            }
-        },
-    );
+    if close_resp.clicked() {
+        send_action(actions, ctx, OverlayAction::Close);
+    }
 }
 
 #[cfg(test)]
@@ -631,12 +774,19 @@ mod tests {
             viewport_id(),
             ViewportId::from_hash_of("music-player-overlay")
         );
-        assert_eq!(OVERLAY_SIZE, [360.0, 138.0]);
+        assert_eq!(COMPACT_SIZE, [420.0, 68.0]);
         assert_eq!(REDRAW_INTERVAL, Duration::from_secs(1));
-        assert!(
-            !OverlayConfig::default().click_through,
-            "click-through is off by default"
+        let config = OverlayConfig::default();
+        assert!(!config.click_through, "click-through is off by default");
+    }
+
+    #[test]
+    fn pinned_position_is_top_center() {
+        assert_eq!(
+            pinned_position(vec2(1520.0, 860.0)),
+            Some([(1520.0 - 420.0) * 0.5, TOP_MARGIN])
         );
+        assert_eq!(pinned_position(vec2(300.0, 200.0)), None);
     }
 
     #[test]
@@ -653,13 +803,6 @@ mod tests {
         };
         clone.set_model(model);
         assert_eq!(shared.model.lock().unwrap().title, "Track");
-    }
-
-    #[test]
-    fn time_formatting() {
-        assert_eq!(format_time(0.0), "0:00");
-        assert_eq!(format_time(65.9), "1:05");
-        assert_eq!(format_time(-3.0), "0:00");
     }
 
     #[test]

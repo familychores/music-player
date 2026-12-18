@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use directories::ProjectDirs;
 use mp_audio::Effects;
 use mp_theme::{Background, BuiltinTheme, Theme};
+
+use crate::weather::Weather;
 use serde::{Deserialize, Serialize};
 
 /// All persistent user settings.
@@ -35,16 +37,18 @@ pub struct Settings {
     pub last_track: Option<PathBuf>,
     /// Manually chosen cover images per track (`track path -> image path`).
     pub covers: HashMap<String, PathBuf>,
-    pub overlay_visible: bool,
     pub overlay_click_through: bool,
-    pub overlay_position: Option<[f32; 2]>,
     pub overlay_opacity: f32,
+    /// Procedural weather over the window background.
+    pub weather: Weather,
+    /// Weather density, `0.1..=1.0`.
+    pub weather_intensity: f32,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            theme_id: BuiltinTheme::Cosmos.id().to_string(),
+            theme_id: BuiltinTheme::Dark.id().to_string(),
             custom_theme: None,
             theme_toml: String::new(),
             background: Background::default(),
@@ -56,10 +60,10 @@ impl Default for Settings {
             queue: Vec::new(),
             last_track: None,
             covers: HashMap::new(),
-            overlay_visible: false,
             overlay_click_through: false,
-            overlay_position: None,
             overlay_opacity: 0.92,
+            weather: Weather::Off,
+            weather_intensity: 0.6,
         }
     }
 }
@@ -127,6 +131,10 @@ impl Settings {
             self.overlay_opacity = 0.92;
         }
         self.overlay_opacity = self.overlay_opacity.clamp(0.3, 1.0);
+        if !self.weather_intensity.is_finite() {
+            self.weather_intensity = 0.6;
+        }
+        self.weather_intensity = self.weather_intensity.clamp(0.1, 1.0);
         self.effects = self.effects.clone().sanitized();
         if let Background::Image { dim, blur, .. } = &mut self.background {
             *dim = if dim.is_finite() {
@@ -159,7 +167,7 @@ impl Settings {
     }
 }
 
-/// Resolves a theme id (+ optional custom TOML) into a theme; falls back to Cosmos.
+/// Resolves a theme id (+ optional custom TOML) into a theme; falls back to Dark.
 pub fn theme_from_id(id: &str, custom_toml: Option<&str>) -> Theme {
     if id == "custom" {
         if let Some(text) = custom_toml {
@@ -172,7 +180,7 @@ pub fn theme_from_id(id: &str, custom_toml: Option<&str>) -> Theme {
         .iter()
         .find(|b| b.id() == id)
         .map(|b| b.theme())
-        .unwrap_or_else(|| BuiltinTheme::Cosmos.theme())
+        .unwrap_or_else(|| BuiltinTheme::Dark.theme())
 }
 
 #[cfg(test)]
@@ -198,7 +206,7 @@ mod tests {
             },
             queue: vec![PathBuf::from("/music/a.mp3")],
             covers: HashMap::from([("/music/a.mp3".to_string(), PathBuf::from("/music/a.jpg"))]),
-            overlay_position: Some([10.0, 20.0]),
+            weather: Weather::Snow,
             ..Settings::default()
         };
         let text = toml::to_string_pretty(&s).unwrap();
@@ -230,11 +238,11 @@ mod tests {
     }
 
     #[test]
-    fn unknown_ids_fall_back_to_cosmos() {
+    fn unknown_ids_fall_back_to_dark() {
         let t = theme_from_id("does-not-exist", None);
-        assert_eq!(t.name, BuiltinTheme::Cosmos.theme().name);
+        assert_eq!(t.name, BuiltinTheme::Dark.theme().name);
         let t = theme_from_id("custom", Some("not toml ["));
-        assert_eq!(t.name, BuiltinTheme::Cosmos.theme().name);
+        assert_eq!(t.name, BuiltinTheme::Dark.theme().name);
         let custom = BuiltinTheme::Pearl.theme().to_toml().unwrap();
         let t = theme_from_id("custom", Some(&custom));
         assert_eq!(t.name, BuiltinTheme::Pearl.theme().name);
@@ -243,9 +251,6 @@ mod tests {
     #[test]
     fn default_theme_id_is_valid() {
         let s = Settings::default();
-        assert_eq!(
-            theme_from_id(&s.theme_id, None),
-            BuiltinTheme::Cosmos.theme()
-        );
+        assert_eq!(theme_from_id(&s.theme_id, None), BuiltinTheme::Dark.theme());
     }
 }

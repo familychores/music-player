@@ -59,11 +59,11 @@ pub struct Theme {
 
 impl Default for Theme {
     fn default() -> Self {
-        BuiltinTheme::Cosmos.theme()
+        BuiltinTheme::Dark.theme()
     }
 }
 
-/// Built-in minimalist themes (drawn purely by code).
+/// Built-in themes (drawn by code; the `Pig` theme also ships a photo background).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum BuiltinTheme {
@@ -74,10 +74,13 @@ pub enum BuiltinTheme {
     Sunset,
     Neon,
     Pearl,
+    VietnamPig,
+    Dark,
 }
 
 impl BuiltinTheme {
-    pub const ALL: [BuiltinTheme; 7] = [
+    pub const ALL: [BuiltinTheme; 9] = [
+        BuiltinTheme::Dark,
         BuiltinTheme::Cosmos,
         BuiltinTheme::Aurora,
         BuiltinTheme::Sakura,
@@ -85,6 +88,7 @@ impl BuiltinTheme {
         BuiltinTheme::Sunset,
         BuiltinTheme::Neon,
         BuiltinTheme::Pearl,
+        BuiltinTheme::VietnamPig,
     ];
 
     /// Display name (Russian UI).
@@ -97,6 +101,8 @@ impl BuiltinTheme {
             Self::Sunset => "Закат",
             Self::Neon => "Неон",
             Self::Pearl => "Жемчуг",
+            Self::VietnamPig => "Вьетнамская свинка",
+            Self::Dark => "Тёмная",
         }
     }
 
@@ -110,7 +116,14 @@ impl BuiltinTheme {
             Self::Sunset => "sunset",
             Self::Neon => "neon",
             Self::Pearl => "pearl",
+            Self::VietnamPig => "vietnam-pig",
+            Self::Dark => "dark",
         }
+    }
+
+    /// Whether the theme has a bundled photo background.
+    pub fn has_artwork(self) -> bool {
+        matches!(self, Self::VietnamPig)
     }
 
     /// Whether the theme has a light background (affects procedural details).
@@ -284,6 +297,52 @@ impl BuiltinTheme {
                     pixel_frame: false,
                 },
             },
+            Self::VietnamPig => Theme {
+                name: "Вьетнамская свинка".into(),
+                window_bg: c(0x05, 0x05, 0x06),
+                window_bg_alt: c(0x18, 0x18, 0x1A),
+                panel_bg: c(0x0D, 0x0D, 0x0F),
+                text: c(0xF5, 0xF5, 0xF7),
+                text_muted: c(0xA3, 0xA3, 0xAB),
+                accent: c(0xF2, 0xB8, 0xC6),
+                on_accent: c(0x1A, 0x10, 0x14),
+                widget_bg: c(0x1A, 0x1A, 0x1E),
+                widget_hover: c(0x28, 0x28, 0x2E),
+                border: c(0x3A, 0x3A, 0x42),
+                selection: c(0x4A, 0x36, 0x3E),
+                progress_track: c(0x22, 0x22, 0x27),
+                radius: 18.0,
+                opacity: 0.96,
+                overlay: OverlayEffects {
+                    glow: true,
+                    blur: true,
+                    neon: false,
+                    pixel_frame: false,
+                },
+            },
+            Self::Dark => Theme {
+                name: "Тёмная".into(),
+                window_bg: c(0x1E, 0x1F, 0x22),
+                window_bg_alt: c(0x23, 0x24, 0x28),
+                panel_bg: c(0x2B, 0x2D, 0x31),
+                text: c(0xF2, 0xF3, 0xF5),
+                text_muted: c(0xB5, 0xBA, 0xC1),
+                accent: c(0xE6, 0xE8, 0xEB),
+                on_accent: c(0x17, 0x18, 0x1A),
+                widget_bg: c(0x31, 0x33, 0x38),
+                widget_hover: c(0x3C, 0x3F, 0x45),
+                border: c(0x45, 0x48, 0x4F),
+                selection: c(0x3B, 0x3D, 0x44),
+                progress_track: c(0x3A, 0x3C, 0x42),
+                radius: 12.0,
+                opacity: 1.0,
+                overlay: OverlayEffects {
+                    glow: false,
+                    blur: false,
+                    neon: false,
+                    pixel_frame: false,
+                },
+            },
         }
     }
 }
@@ -361,7 +420,7 @@ mod tests {
     }
 
     #[test]
-    fn default_theme_is_cosmos() {
-        assert_eq!(Theme::default(), BuiltinTheme::Cosmos.theme());
+    fn default_theme_is_dark() {
+        assert_eq!(Theme::default(), BuiltinTheme::Dark.theme());
     }
 }
