@@ -3,11 +3,14 @@ name = "music-player"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Music player for Linux with themes, effects, online link downloads, backgrounds and an overlay"
+description = "Music player for Linux and Windows with themes, effects, online link downloads, backgrounds and an overlay"
 
 [[bin]]
 name = "music-player"
 path = "src/main.rs"
+
+[build-dependencies]
+winresource = "=0.1.23"
 
 [dependencies]
 eframe.workspace = true

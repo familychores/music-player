@@ -2021,7 +2021,7 @@ checksum = "e53debba6bda7a793e5f99b8dacf19e626084f525f7829104ba9898f367d85ff"
 
 [[package]]
 name = "mp-audio"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "cpal",
  "kira",
@@ -2035,7 +2035,7 @@ dependencies = [
 
 [[package]]
 name = "mp-overlay"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "egui",
  "mp-theme",
@@ -2043,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "mp-theme"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
  "toml",
@@ -2058,7 +2058,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "music-player"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "directories",
  "eframe",
@@ -2069,6 +2069,7 @@ dependencies = [
  "mp-theme",
  "serde",
  "toml",
+ "winresource",
 ]
 
 [[package]]
@@ -4485,6 +4486,16 @@ name = "winnow"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8c3b93199df0ab874cdf0c6a94f0a0dc3423fe41f1cafb62b8bd7b1deb277aef"
+
+[[package]]
+name = "winresource"
+version = "0.1.23"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "edcacf11b6f48dd21b9ba002f991bdd5de29b2da8cc2800412f4b80f677e4957"
+dependencies = [
+ "toml",
+ "version_check",
+]
 
 [[package]]
 name = "writeable"

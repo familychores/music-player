@@ -131,10 +131,10 @@ impl FileBrowser {
                 navigate = Some(home_dir());
             }
             if ui.button("Музыка").clicked() {
-                navigate = Some(home_dir().join("Музыка"));
+                navigate = Some(music_dir());
             }
             if ui.button("Загрузки").clicked() {
-                navigate = Some(home_dir().join("Загрузки"));
+                navigate = Some(downloads_dir());
             }
             if ui.button("Вверх").clicked() {
                 if let Some(parent) = self.cwd.parent() {
@@ -294,12 +294,41 @@ impl FileBrowser {
     }
 }
 
-/// Home directory of the current user.
+/// Home directory of the current user (POSIX `$HOME` or Windows profile).
 pub fn home_dir() -> PathBuf {
+    if let Some(dirs) = directories::BaseDirs::new() {
+        let home = dirs.home_dir();
+        if home.is_dir() {
+            return home.to_path_buf();
+        }
+    }
     std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
         .map(PathBuf::from)
         .filter(|p| p.is_dir())
-        .unwrap_or_else(|| PathBuf::from("/"))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// User's music folder (`~/Music` on Linux, the known Music folder on Windows).
+pub fn music_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.audio_dir().map(Path::to_path_buf))
+        .unwrap_or_else(|| home_dir().join("Music"))
+}
+
+/// User's downloads folder (`~/Downloads` on Linux, the known folder on Windows).
+pub fn downloads_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.download_dir().map(Path::to_path_buf))
+        .unwrap_or_else(|| home_dir().join("Downloads"))
+}
+
+/// User's pictures folder (`~/Pictures` on Linux, the known folder on Windows).
+pub fn pictures_dir() -> PathBuf {
+    directories::UserDirs::new()
+        .and_then(|dirs| dirs.picture_dir().map(Path::to_path_buf))
+        .unwrap_or_else(|| home_dir().join("Pictures"))
 }
 
 /// Recursively collects supported audio files under `dir` (sorted, bounded).

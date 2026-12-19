@@ -1,7 +1,7 @@
 Name:           music-player
-Version:        0.2.0
+Version:        0.3.0
 Release:        1%{?dist}
-Summary:        Music player for Linux with themes, effects, online link downloads, cover art and GIF backgrounds
+Summary:        Music player with themes, effects, online link downloads, cover art and GIF backgrounds
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/familychores/music-player
@@ -54,6 +54,8 @@ install -Dm644 packaging/music-player.svg %{buildroot}%{_datadir}/icons/hicolor/
 %license crates/app/assets/fonts/OFL-Nunito.txt crates/app/assets/fonts/OFL-Comfortaa.txt
 
 %changelog
+* Sat Dec 19 2026 music-player contributors <music-player@example.invalid> - 0.3.0-1
+- Windows x86_64 build and portable zip, Windows installer, embedded exe icon
 * Sat Dec 19 2026 music-player contributors <music-player@example.invalid> - 0.2.0-1
 - MP4/M4A and WAV support, URL track downloads, bundled fonts, GPL-3.0-or-later
 * Thu Dec 17 2026 music-player contributors <music-player@example.invalid> - 0.1.0-1

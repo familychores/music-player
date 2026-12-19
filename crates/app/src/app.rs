@@ -872,11 +872,9 @@ impl MusicPlayerApp {
                         }
                     } else {
                         ui.label(
-                            RichText::new(
-                                "yt-dlp ещё не установлен — при первой загрузке по ссылке плеер сам скачает его в ~/.local/share/music-player/bin (нужны curl/wget и python3).",
-                            )
-                            .small()
-                            .color(Color32::from_rgb(0xFF, 0xC8, 0x57)),
+                            RichText::new(download::ytdlp_provision_hint())
+                                .small()
+                                .color(Color32::from_rgb(0xFF, 0xC8, 0x57)),
                         );
                     }
                     if ui
@@ -905,7 +903,7 @@ impl MusicPlayerApp {
                     if *is_error {
                         ui.label(
                             RichText::new(
-                                "Совет: для YouTube/VK нужны curl или wget (yt-dlp плеер скачает сам), а для прямых ссылок — расширение mp3, ogg, flac, wav, mp4 или m4a.",
+                                "Совет: для YouTube/VK плеер сам скачает yt-dlp (нужен curl или wget), а для прямых ссылок — расширение mp3, ogg, flac, wav, mp4 или m4a.",
                             )
                             .small()
                             .color(c32(theme.text_muted)),

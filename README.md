@@ -5,20 +5,22 @@
 <h1 align="center">Super Femboy Music Player</h1>
 
 <p align="center">
-  Нативный музыкальный проигрыватель для Linux на Rust (eframe/egui + kira):<br>
+  Нативный музыкальный проигрыватель для Linux и Windows на Rust (eframe/egui + kira):<br>
   mp3, ogg, flac, wav, mp4 и m4a, загрузка треков по ссылкам YouTube / VK / SoundCloud и прямым ссылкам,<br>
   эффекты обработки звука в фоновых потоках, милые встроенные шрифты с кириллицей,<br>
   тёмная тема по умолчанию, космические темы, фоны PNG / JPEG / GIF, встроенные обложки,<br>
-  погода (дождь / снег), перетаскиваемый компактный оверлей и сохранение настроек в XDG-каталоге.
+  погода (дождь / снег), перетаскиваемый компактный оверлей и сохранение настроек в каталоге пользователя.
 </p>
 
 <p align="center">
   <img alt="Rust" src="https://img.shields.io/badge/Rust-1.100.1-orange?logo=rust">
   <img alt="License" src="https://img.shields.io/badge/license-GPL--3.0--or--later-blue">
-  <img alt="Platform" src="https://img.shields.io/badge/platform-Linux-lightgrey?logo=linux">
+  <img alt="Platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey?logo=windows">
 </p>
 
 ## Быстрая установка (для новичков)
+
+### Linux (x86_64)
 
 Ничего собирать и настраивать не нужно — вставьте одну команду в терминал:
 
@@ -39,15 +41,40 @@ curl -fsSL https://raw.githubusercontent.com/familychores/music-player/master/in
 `sudo` не нужен. Если хочется поставить конкретную версию или не запускать плеер сразу:
 
 ```bash
-MUSIC_PLAYER_VERSION=0.2.0 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
+MUSIC_PLAYER_VERSION=0.3.0 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
 ```
 
-Можно и вручную: скачайте `music-player-0.2.0-x86_64.AppImage` со страницы
+Можно и вручную: скачайте `music-player-0.3.0-x86_64.AppImage` со страницы
 [Releases](https://github.com/familychores/music-player/releases), выдайте файлу право на
 запуск (`chmod +x music-player-*.AppImage`) и дважды кликните по нему. Если системе не
 хватает `libfuse2`, запустите `./music-player-0.2.0-x86_64.AppImage --appimage-extract-and-run`
 или просто используйте `install.sh` выше. Пакеты `.deb`, `.rpm` и `PKGBUILD` для Arch тоже
 лежат в релизах.
+
+### Windows 10/11 (x64)
+
+Ничего собирать не нужно. Откройте **PowerShell** и вставьте одну команду:
+
+```powershell
+irm https://raw.githubusercontent.com/familychores/music-player/master/install.ps1 | iex
+```
+
+Скрипт `install.ps1`:
+
+- скачает готовый архив **music-player-0.3.0-windows-x86_64.zip** последнего релиза;
+- распакует его в `%LOCALAPPDATA%\Programs\music-player`;
+- создаст ярлык **Music Player** в меню «Пуск» и на рабочем столе (с той же иконкой);
+- положит `yt-dlp.exe` в `%LOCALAPPDATA%\music-player\bin` (если его ещё нет);
+- запустит плеер.
+
+`$env:MUSIC_PLAYER_VERSION = "0.3.0"` и `$env:MUSIC_PLAYER_NO_LAUNCH = "1"` в PowerShell
+работают так же, как переменные окружения Linux-установщика. Если хочется без установщика —
+скачайте `music-player-0.3.0-windows-x86_64.zip` со страницы
+[Releases](https://github.com/familychores/music-player/releases), распакуйте в любую папку и
+запустите `music-player.exe`. Сборка без подписи, поэтому SmartScreen может спросить
+подтверждение: «Подробнее» → «Выполнить в любом случае». `yt-dlp.exe` плеер при необходимости
+скачает сам (в Windows 10/11 уже есть `curl.exe`), а `ffmpeg.exe` нужен только для конвертации
+в mp3 — без него плеер сохраняет лучший совместимый формат (m4a, mp3, ogg, flac или wav).
 
 ## Возможности
 
@@ -61,11 +88,13 @@ MUSIC_PLAYER_VERSION=0.2.0 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
   выбирается лучший совместимый формат — m4a, mp3, ogg, flac или wav). Прямые `http(s)`-ссылки
   на поддерживаемый аудиофайл скачиваются через `curl`/`wget` даже без `yt-dlp`. Если `yt-dlp`
   ещё не установлен, при первой загрузке по ссылке YouTube/VK/SoundCloud плеер сам скачает
-  официальную сборку в `~/.local/share/music-player/bin/yt-dlp` (нужны `curl` или `wget` и
-  `python3`) — ничего вручную ставить не нужно. Скачивание идёт в фоновом потоке, файл
-  сохраняется в `~/Music/Music Player` (с уникальным именем, без перезаписи), добавляется в
-  плейлист и сразу включается. Окошко показывает, найден ли `yt-dlp` и `ffmpeg`, и понятно
-  объясняет ошибку, если ссылка не подошла.
+  официальную сборку в `~/.local/share/music-player/bin/yt-dlp` (Linux; нужны `curl` или
+  `wget` и `python3`) или в `%LOCALAPPDATA%\music-player\bin\yt-dlp.exe` (Windows; нужен
+  только встроенный `curl.exe`) — ничего вручную ставить не нужно. Скачивание идёт в фоновом
+  потоке, файл сохраняется в `<Музыка>/Music Player` (`~/Music/Music Player` на Linux,
+  `C:\Users\<вы>\Music\Music Player` на Windows; с уникальным именем, без перезаписи),
+  добавляется в плейлист и сразу включается. Окошко показывает, найден ли `yt-dlp` и `ffmpeg`,
+  и понятно объясняет ошибку, если ссылка не подошла.
 - **Шрифты.** В бинарник встроены **Nunito** (основной текст) и **Comfortaa** (заголовки и
   название трека) с полной кириллицей — милый округлый вид не зависит от системных шрифтов.
   Оба шрифта распространяются по лицензии SIL OFL 1.1 (тексты в
@@ -115,7 +144,9 @@ MUSIC_PLAYER_VERSION=0.2.0 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
   повтор текущего трека, перемотка, выбор аудиовыхода, автомасштабирование под размер окна.
 - **Настройки.** Богатые карточки настроек: путь к `config.toml`, сохранение/сброс, аудиовыход
   и громкость, повтор трека, управление обложками, оверлей, погода. Автосохранение через
-  1,2 с после последнего изменения и при выходе.
+  1,2 с после последнего изменения и при выходе. На Linux настройки лежат в
+  `~/.config/music-player/config.toml` (XDG), на Windows — в
+  `%APPDATA%\MusicPlayer\music-player\config\config.toml`.
 
 ## Интерфейс
 
@@ -224,15 +255,17 @@ Draft-состояние эффектов применяется после от
 - прямые ссылки на `mp3`, `ogg`, `flac`, `wav`, `mp4`, `m4a` (запасной путь через
   `curl` или `wget`, если `yt-dlp` не установлен).
 
-Куда сохраняется файл: `~/Music/Music Player` (если есть `XDG_MUSIC_DIR` — используется он;
-иначе `~/Downloads/Music Player` или `~/Music/Music Player`). Имя файла берётся из названия
+Куда сохраняется файл: `~/Music/Music Player` на Linux (если есть `XDG_MUSIC_DIR` —
+используется он; иначе `~/Downloads/Music Player` или `~/Music/Music Player`) или
+`C:\Users\<вы>\Music\Music Player` на Windows. Имя файла берётся из названия
 ролика у `yt-dlp` или из последнего сегмента ссылки; при совпадении добавляется ` (2)`, ` (3)`.
 Ссылка проверяется перед запуском: допускаются только `http://` и `https://` без пробелов и
 переводов строк, а внешние команды получают её после `--`, поэтому она не может стать
 дополнительным флагом. Для `yt-dlp` плейлисты отключены (`--no-playlist`) — скачивается один
-трек. Установщик `install.sh` кладёт `yt-dlp` в `~/.local/bin`, а если плеер запущен без
-установщика — он сам скачает `yt-dlp` при первой загрузке по ссылке
-(нужны `curl` или `wget` и `python3`).
+трек. Установщик `install.sh` кладёт `yt-dlp` в `~/.local/bin`, `install.ps1` — `yt-dlp.exe` в
+`%LOCALAPPDATA%\music-player\bin`, а если плеер запущен без установщика — он сам скачает
+`yt-dlp` при первой загрузке по ссылке (на Linux нужны `curl` или `wget` и `python3`, на
+Windows — только встроенный `curl.exe`).
 
 ## Сборка из исходников
 
@@ -270,15 +303,37 @@ cargo fmt --all -- --check
 сборка выполняется строго с `--locked`. Иконка приложения (из `packaging/music-player.svg`)
 встроена в бинарник для панели задач и окна.
 
+### Сборка для Windows
+
+Нужны Windows 10/11 x64, Rust `1.100.1` с target `x86_64-pc-windows-msvc` и Visual Studio
+Build Tools (C++ linker и `rc.exe`). Дополнительные системные библиотеки не требуются:
+звук идёт через WASAPI (cpal), шрифты и иконка встроены.
+
+```powershell
+cargo build --release --locked -p music-player
+```
+
+Получится `target\release\music-player.exe` с иконкой и версией внутри файла; в release
+сборке нет консольного окна (`windows_subsystem = "windows"`). Кросс-сборка из Linux возможна
+через `cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p music-player`
+(нужны `cargo-xwin`, `llvm-rc` и сеть для загрузки MSVC CRT).
+
 ## Упаковка
 
-Файлы упаковки лежат в `packaging/`, а простой установщик — `install.sh` в корне:
+Файлы упаковки лежат в `packaging/`, а простые установщики — `install.sh` (Linux) и
+`install.ps1` (Windows) в корне:
 
 - `install.sh` — установка для новичков: AppImage последнего релиза, распаковка без FUSE,
   лаунчер, ярлык в меню, иконка, `yt-dlp` и автозапуск;
+- `install.ps1` — установка для Windows: zip последнего релиза, распаковка в
+  `%LOCALAPPDATA%\Programs\music-player`, ярлыки в «Пуск» и на рабочем столе, `yt-dlp.exe`
+  и автозапуск;
+- `packaging/windows/README.txt` — инструкция, которая кладётся внутрь Windows-архива;
 - `music-player.desktop` — ярлык рабочего стола (`Exec=music-player`, `Icon=music-player`);
 - `music-player.svg` — векторная иконка (нарисована вручную, без растровых ресурсов);
 - `music-player.png` — растровая версия иконки 512×512;
+- `crates/app/assets/music-player.ico` — многоразмерная Windows-иконка (16–256 px),
+  встраивается в `music-player.exe` скриптом сборки `crates/app/build.rs`;
 - `make-appimage.sh` — сборка AppImage x86_64 через `appimagetool` 12
   (скачивается с GitHub, SHA-256 проверяется, запуск через `--appimage-extract-and-run`;
   `AppRun` выставляет `LD_LIBRARY_PATH` на `usr/lib` внутри образа);
@@ -290,7 +345,7 @@ cargo fmt --all -- --check
 
 ```bash
 # AppImage (нужны curl, sha256sum, squashfs-tools)
-VERSION=0.2.0
+VERSION=0.3.0
 packaging/make-appimage.sh "$VERSION" target/release/music-player \
   "dist/music-player-$VERSION-x86_64.AppImage"
 
@@ -303,26 +358,35 @@ cargo generate-rpm --package crates/app --output dist
 # Исходный архив для PKGBUILD / RPM spec
 git archive --format=tar.gz --prefix=music-player-$VERSION/ \
   -o dist/music-player-$VERSION.tar.gz HEAD
+
+# Windows-архив (после сборки на Windows или кросс-сборки через cargo xwin)
+cargo build --release --locked -p music-player --target x86_64-pc-windows-msvc
+mkdir -p dist/windows
+cp target/x86_64-pc-windows-msvc/release/music-player.exe dist/windows/
+cp crates/app/assets/music-player.ico packaging/windows/README.txt \
+  packaging/music-player.png LICENSE dist/windows/
+(cd dist/windows && zip -r ../music-player-$VERSION-windows-x86_64.zip .)
 ```
 
 ## CI и релизы
 
-`.github/workflows/release.yml` запускается на push тегов `v*` (например, `v0.2.0`) и
+`.github/workflows/release.yml` запускается на push тегов `v*` (например, `v0.3.0`) и
 вручную через `workflow_dispatch` (версия должна совпадать с версией в `Cargo.toml`).
-Окружение: `ubuntu-22.04`, Rust `1.100.1`, `cargo-deb 3.8.0`, `cargo-generate-rpm 0.21.1`.
+Окружения: `ubuntu-22.04` (Rust `1.100.1`, `cargo-deb 3.8.0`, `cargo-generate-rpm 0.21.1`)
+и `windows-latest` (Rust `1.100.1`, MSVC).
 
-Workflow:
+Workflow состоит из трёх job'ов:
 
-1. устанавливает системные зависимости и закреплённые инструменты;
-2. запускает `cargo clippy --locked --all-targets -- -D warnings` и
-   `cargo test --locked --workspace`;
-3. собирает release-бинарник;
-4. создаёт исходный архив `dist/music-player-$VERSION.tar.gz` через `git archive`;
-5. собирает AppImage, DEB и RPM, готовит `dist/PKGBUILD` с подставленным `pkgver` и
-   SHA-256 архива;
-6. считает контрольные суммы `dist/SHA256SUMS`;
-7. для тега публикует GitHub Release со всеми артефактами, для ручного запуска —
-   загружает их как артефакты workflow.
+1. **linux** — ставит системные зависимости и закреплённые инструменты, запускает
+   `cargo clippy --locked --all-targets -- -D warnings` и `cargo test --locked --workspace`,
+   собирает release-бинарник, исходный архив `music-player-$VERSION.tar.gz`, AppImage, DEB и
+   RPM, готовит `PKGBUILD` с подставленным `pkgver` и SHA-256 архива;
+2. **windows** — запускает clippy и тесты, собирает `music-player.exe`, упаковывает
+   `music-player-$VERSION-windows-x86_64.zip` (exe, иконка, README, PNG, LICENSE);
+3. **publish** (только для тега) — скачивает оба набора артефактов, считает
+   `SHA256SUMS` по всем файлам и публикует GitHub Release (AppImage, DEB, RPM, PKGBUILD,
+   исходник, Windows-zip и контрольные суммы). Для ручного запуска публикация не происходит,
+   а артефакты остаются в workflow.
 
 ## Структура проекта
 
@@ -335,9 +399,11 @@ crates/
               трека с эффектами, плеер, очередь воспроизведения, оценка BPM
   theme/    — модель темы, девять встроенных тем, сериализация TOML, оверлей-эффекты
   overlay/  — отдельное прозрачное перетаскиваемое окно оверлея (egui viewport)
-packaging/  — desktop-файл, SVG/PNG-иконки, PKGBUILD, RPM spec, скрипт AppImage
-install.sh  — простая установка готового релиза для новичков
-.github/    — workflow релизной сборки
+packaging/  — desktop-файл, SVG/PNG/ICO-иконки, PKGBUILD, RPM spec, скрипт AppImage,
+              README для Windows-архива
+install.sh  — простая установка готового релиза для новичков (Linux)
+install.ps1 — простая установка готового релиза для новичков (Windows)
+.github/    — workflow релизной сборки (Linux + Windows + публикация)
 ```
 
 

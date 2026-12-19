@@ -1,8 +1,12 @@
-//! Music Player — Linux desktop app (eframe/egui).
+//! Music Player — desktop app for Linux and Windows (eframe/egui).
 //!
 //! Local playback (kira), vf_audio-fx effects rendered in background threads,
 //! minimalist space-inspired themes, PNG/JPEG/GIF backgrounds, manual track
-//! covers with an animated spinning vinyl, overlay viewport and XDG settings.
+//! covers with an animated spinning vinyl, overlay viewport and per-user
+//! settings.
+
+// Release builds on Windows are GUI apps: no console window behind the player.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
 mod background;

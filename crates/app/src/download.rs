@@ -3,12 +3,14 @@
 //! When `yt-dlp` is installed it extracts the best audio from YouTube, VK,
 //! SoundCloud and thousands of other sites (and converts it to mp3 when
 //! `ffmpeg` is present). If `yt-dlp` is missing, the worker automatically
-//! downloads the official single-file build into
-//! `$XDG_DATA_HOME/music-player/bin/yt-dlp` (so site links work out of the
-//! box). Direct http(s) links to supported audio files are fetched with
+//! downloads the official single-file build into the per-user data directory
+//! (`~/.local/share/music-player/bin` on Linux,
+//! `%LOCALAPPDATA%\music-player\bin` on Windows), so site links work out of
+//! the box. Direct http(s) links to supported audio files are fetched with
 //! `curl` or `wget` even without `yt-dlp`. Everything runs in a worker thread
 //! and reports back through an `mpsc` channel, so the UI never blocks.
 
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -41,10 +43,33 @@ pub fn default_download_dir() -> PathBuf {
         .join("Music Player")
 }
 
+/// Hides the console window that Windows would otherwise flash for every
+/// short-lived helper process (`curl`, `yt-dlp`, `ffmpeg`, ...).
+#[cfg(windows)]
+fn hide_console(command: &mut Command) {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    command.creation_flags(CREATE_NO_WINDOW);
+}
+
+#[cfg(not(windows))]
+fn hide_console(_command: &mut Command) {}
+
+/// File name of the official `yt-dlp` executable on this platform.
+fn ytdlp_exe_name() -> &'static str {
+    if cfg!(windows) {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    }
+}
+
 /// Returns whether a tool is runnable by probing it with `args`.
 fn tool_available(program: &str, args: &[&str]) -> bool {
-    Command::new(program)
-        .args(args)
+    let mut command = Command::new(program);
+    command.args(args);
+    hide_console(&mut command);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -55,8 +80,10 @@ fn tool_available(program: &str, args: &[&str]) -> bool {
 
 /// Returns whether the executable at `program` answers `--version`.
 fn ytdlp_works(program: &Path) -> bool {
-    Command::new(program)
-        .arg("--version")
+    let mut command = Command::new(program);
+    command.arg("--version");
+    hide_console(&mut command);
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -65,22 +92,28 @@ fn ytdlp_works(program: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Candidate locations of `yt-dlp`: `PATH`, `~/.local/bin` (install.sh),
-/// the app's own data directory (auto-provisioned) and common system paths
+/// Candidate locations of `yt-dlp`: `PATH`, the app's own data directory
+/// (auto-provisioned), `~/.local/bin` (install.sh) and common system paths
 /// (for desktops that launch apps with a minimal `PATH`).
 fn ytdlp_candidates() -> Vec<PathBuf> {
-    let mut candidates = vec![PathBuf::from("yt-dlp")];
+    let exe = ytdlp_exe_name();
+    let mut candidates = vec![PathBuf::from(exe)];
     if let Some(dirs) = BaseDirs::new() {
-        candidates.push(dirs.home_dir().join(".local/bin/yt-dlp"));
-        candidates.push(dirs.data_dir().join("music-player/bin/yt-dlp"));
-        candidates.push(dirs.data_local_dir().join("music-player/bin/yt-dlp"));
+        candidates.push(dirs.data_local_dir().join("music-player/bin").join(exe));
+        candidates.push(dirs.data_dir().join("music-player/bin").join(exe));
+        #[cfg(not(windows))]
+        candidates.push(dirs.home_dir().join(".local/bin").join(exe));
     } else if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
-        candidates.push(home.join(".local/bin/yt-dlp"));
-        candidates.push(home.join(".local/share/music-player/bin/yt-dlp"));
+        #[cfg(not(windows))]
+        candidates.push(home.join(".local/bin").join(exe));
+        candidates.push(home.join(".local/share/music-player/bin").join(exe));
     }
-    candidates.push(PathBuf::from("/usr/local/bin/yt-dlp"));
-    candidates.push(PathBuf::from("/usr/bin/yt-dlp"));
+    #[cfg(not(windows))]
+    {
+        candidates.push(PathBuf::from("/usr/local/bin/yt-dlp"));
+        candidates.push(PathBuf::from("/usr/bin/yt-dlp"));
+    }
     candidates
 }
 
@@ -99,35 +132,63 @@ pub fn has_ytdlp() -> bool {
 /// Directory where the app stores its auto-downloaded `yt-dlp`.
 fn ytdlp_bin_dir() -> Option<PathBuf> {
     BaseDirs::new()
-        .map(|dirs| dirs.data_dir().join("music-player").join("bin"))
+        .map(|dirs| dirs.data_local_dir().join("music-player").join("bin"))
         .or_else(|| {
             std::env::var_os("HOME")
                 .map(|home| PathBuf::from(home).join(".local/share/music-player/bin"))
         })
 }
 
+/// Human-readable explanation of where the app will download `yt-dlp` and
+/// what it needs for that (shown in the download window before provisioning).
+pub fn ytdlp_provision_hint() -> String {
+    let location = ytdlp_bin_dir()
+        .map(|dir| dir.join(ytdlp_exe_name()).display().to_string())
+        .unwrap_or_else(|| "папку данных music-player/bin".to_string());
+    let requirement = if cfg!(windows) {
+        "в Windows 10/11 уже есть curl.exe"
+    } else {
+        "нужны curl или wget и python3"
+    };
+    format!(
+        "yt-dlp ещё не установлен — при первой загрузке по ссылке плеер сам скачает его в {location} ({requirement})."
+    )
+}
+
+/// Manual recovery hint when automatic provisioning fails.
+fn manual_install_hint() -> &'static str {
+    if cfg!(windows) {
+        "Проверьте интернет и наличие curl.exe (в Windows 10/11 он встроен) и повторите."
+    } else {
+        "Установите его вручную: sudo apt install yt-dlp или sudo pacman -S yt-dlp, либо запустите ./install.sh."
+    }
+}
+
 /// Downloads `url` into `dest` with `curl` or `wget` (blocking).
 fn fetch_to(url: &str, dest: &Path) -> Result<(), String> {
-    let result = if tool_available("curl", &["--version"]) {
-        Command::new("curl")
-            .args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "-o"])
+    let mut command = if tool_available("curl", &["--version"]) {
+        let mut cmd = Command::new("curl");
+        cmd.args(["-fsSL", "--retry", "3", "--connect-timeout", "20", "-o"])
             .arg(dest)
             .arg("--")
-            .arg(url)
-            .stdin(Stdio::null())
-            .output()
+            .arg(url);
+        cmd
     } else if tool_available("wget", &["--version"]) {
-        Command::new("wget")
-            .args(["-q", "-O"])
-            .arg(dest)
-            .arg("--")
-            .arg(url)
-            .stdin(Stdio::null())
-            .output()
+        let mut cmd = Command::new("wget");
+        cmd.args(["-q", "-O"]).arg(dest).arg("--").arg(url);
+        cmd
     } else {
-        return Err("нужен curl или wget".to_string());
+        return Err(if cfg!(windows) {
+            "нужен curl.exe (в Windows 10/11 он встроен)".to_string()
+        } else {
+            "нужен curl или wget".to_string()
+        });
     };
-    let output = result.map_err(|e| format!("не удалось запустить загрузчик: {e}"))?;
+    hide_console(&mut command);
+    let output = command
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("не удалось запустить загрузчик: {e}"))?;
     if !output.status.success() {
         let _ = std::fs::remove_file(dest);
         let details = last_error_lines(&output);
@@ -146,31 +207,38 @@ fn provision_ytdlp() -> Result<PathBuf, String> {
         .ok_or_else(|| "не удалось определить каталог данных пользователя".to_string())?;
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("не удалось создать {}: {e}", dir.display()))?;
-    let target = dir.join("yt-dlp");
-    let part = dir.join("yt-dlp.part");
+    let exe = ytdlp_exe_name();
+    let target = dir.join(exe);
+    let part = dir.join(format!("{exe}.part"));
+    let url = if cfg!(windows) {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+    };
     let _ = std::fs::remove_file(&part);
-    fetch_to(
-        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp",
-        &part,
-    )?;
+    fetch_to(url, &part)?;
     let size = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
     if size < 1024 {
         let _ = std::fs::remove_file(&part);
-        return Err("скачанный файл yt-dlp слишком маленький".to_string());
+        return Err(format!("скачанный файл {exe} слишком маленький"));
     }
-    let mut permissions = std::fs::metadata(&part)
-        .map_err(|e| format!("не удалось прочитать права yt-dlp: {e}"))?
-        .permissions();
-    permissions.set_mode(0o755);
-    std::fs::set_permissions(&part, permissions)
-        .map_err(|e| format!("не удалось сделать yt-dlp исполняемым: {e}"))?;
-    std::fs::rename(&part, &target).map_err(|e| format!("не удалось сохранить yt-dlp: {e}"))?;
+    #[cfg(unix)]
+    {
+        let mut permissions = std::fs::metadata(&part)
+            .map_err(|e| format!("не удалось прочитать права {exe}: {e}"))?
+            .permissions();
+        permissions.set_mode(0o755);
+        std::fs::set_permissions(&part, permissions)
+            .map_err(|e| format!("не удалось сделать {exe} исполняемым: {e}"))?;
+    }
+    std::fs::rename(&part, &target).map_err(|e| format!("не удалось сохранить {exe}: {e}"))?;
     if !ytdlp_works(&target) {
         let _ = std::fs::remove_file(&target);
+        #[cfg(not(windows))]
         if !tool_available("python3", &["--version"]) {
             return Err("yt-dlp скачан, но не запускается: не найден python3".to_string());
         }
-        return Err("скачанный yt-dlp не запускается".to_string());
+        return Err(format!("скачанный {exe} не запускается"));
     }
     Ok(target)
 }
@@ -330,6 +398,7 @@ fn download_with_ytdlp(program: &Path, url: &str, dest_dir: &Path) -> Result<Pat
         ]);
     }
     cmd.arg("--").arg(url);
+    hide_console(&mut cmd);
     let output = cmd
         .stdin(Stdio::null())
         .output()
@@ -403,7 +472,8 @@ pub fn download_url(url: &str, dest_dir: &Path) -> Result<PathBuf, String> {
     }
     let program = provision_ytdlp().map_err(|e| {
         format!(
-            "Не удалось автоматически скачать yt-dlp ({e}). Установите его вручную: sudo apt install yt-dlp или sudo pacman -S yt-dlp, либо запустите ./install.sh."
+            "Не удалось автоматически скачать yt-dlp ({e}). {}",
+            manual_install_hint()
         )
     })?;
     download_with_ytdlp(&program, &url, dest_dir)
@@ -444,6 +514,16 @@ mod tests {
             filename_from_url("https://example.com/a%2Fb.m4a").as_deref(),
             Some("a_b.m4a")
         );
+    }
+
+    #[test]
+    fn ytdlp_binary_name_matches_platform() {
+        if cfg!(windows) {
+            assert_eq!(ytdlp_exe_name(), "yt-dlp.exe");
+        } else {
+            assert_eq!(ytdlp_exe_name(), "yt-dlp");
+        }
+        assert!(ytdlp_provision_hint().contains(ytdlp_exe_name()));
     }
 
     #[test]

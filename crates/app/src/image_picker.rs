@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use egui::{Context, RichText, ScrollArea, TextEdit, Ui};
 
-use crate::browser::home_dir;
+use crate::browser::{downloads_dir, home_dir, pictures_dir};
 use crate::cover::is_supported_image;
 
 /// Result of the picker modal.
@@ -107,14 +107,10 @@ impl ImagePicker {
                 navigate = Some(home_dir());
             }
             if ui.button("Картинки").clicked() {
-                let pictures = home_dir().join("Изображения");
-                let alt = home_dir().join("Pictures");
-                navigate = Some(if pictures.is_dir() { pictures } else { alt });
+                navigate = Some(pictures_dir());
             }
             if ui.button("Загрузки").clicked() {
-                let downloads = home_dir().join("Загрузки");
-                let alt = home_dir().join("Downloads");
-                navigate = Some(if downloads.is_dir() { downloads } else { alt });
+                navigate = Some(downloads_dir());
             }
             if ui.button("Вверх").clicked() {
                 if let Some(parent) = self.cwd.parent() {
