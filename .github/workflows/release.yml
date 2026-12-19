@@ -99,7 +99,7 @@ jobs:
           VERSION="${{ steps.version.outputs.version }}"
           mkdir -p dist
           git archive --format=tar.gz --prefix=music-player-$VERSION/ -o dist/music-player-$VERSION.tar.gz HEAD
-          tar -tzf "dist/music-player-$VERSION.tar.gz" | head -n 5
+          tar -tzf "dist/music-player-$VERSION.tar.gz" | sed -n '1,5p'
 
       - name: Build AppImage
         run: |
