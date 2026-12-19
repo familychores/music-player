@@ -70,7 +70,7 @@ say "Скачиваю Music Player: $ASSET_URL"
 fetch_to "$ASSET_URL" "$TMP/music-player.AppImage" || fail "Не удалось скачать AppImage. Проверьте интернет."
 chmod +x "$TMP/music-player.AppImage"
 
-mkdir -p "$DATA_HOME" "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
+mkdir -p "$DATA_HOME" "$BIN_DIR" "$APP_DIR" "$APPS_DIR" "$ICON_DIR"
 
 # Распаковываем AppImage (не требует FUSE и libfuse2). Если вдруг не вышло —
 # запускаем сам AppImage напрямую.
