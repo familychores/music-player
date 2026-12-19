@@ -14,6 +14,16 @@ use mp_theme::Theme;
 
 use crate::theme_ext::{c32, c32a};
 
+/// Font family for soft display headings (Comfortaa with Nunito fallback).
+pub fn display_family() -> egui::FontFamily {
+    egui::FontFamily::Name(std::sync::Arc::from(crate::fonts::DISPLAY_FAMILY))
+}
+
+/// Display-font `FontId` for painted headings.
+pub fn display_font(size: f32) -> FontId {
+    FontId::new(size, display_family())
+}
+
 /// Corner radius adjusted for the pixel-frame effect.
 pub fn fx_radius(theme: &Theme, base: f32) -> f32 {
     if theme.overlay.pixel_frame {

@@ -1,6 +1,6 @@
 //! Audio playback for the music player.
 //!
-//! * [`Player`] wraps kira: decoding of mp3/ogg/flac/wav files and playback
+//! * [`Player`] wraps kira: decoding of mp3/ogg/flac/wav/mp4/m4a files and playback
 //!   control (play/pause/seek/volume/mute).
 //! * [`Queue`] is the playlist model.
 //! * [`Effects`] / [`render_effects`] are the vf_audio-fx chain (stage 4).

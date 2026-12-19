@@ -1,4 +1,4 @@
-//! kira-backed playback engine: local files (mp3/ogg/flac/wav), play/pause/seek/volume.
+//! kira-backed playback engine: local files (mp3/ogg/flac/wav/mp4/m4a), play/pause/seek/volume.
 
 use std::path::{Path, PathBuf};
 
@@ -56,7 +56,8 @@ fn open_manager(device: Option<&str>) -> Result<AudioManager, String> {
     AudioManager::new(settings).map_err(|e| format!("аудиовыход недоступен: {e}"))
 }
 
-/// Decodes a local audio file completely into memory.
+/// Decodes a local audio file completely into memory. Supported formats come
+/// from kira/Symphonia: mp3, ogg, flac, wav, mp4/m4a (AAC).
 pub(crate) fn decode_file(path: &Path) -> Result<StaticSoundData, AudioError> {
     StaticSoundData::from_file(path).map_err(|e| AudioError::Decode {
         path: path.to_path_buf(),

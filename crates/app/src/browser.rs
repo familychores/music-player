@@ -181,7 +181,11 @@ impl FileBrowser {
                     action = Some(BrowserAction::Add(files));
                 }
             }
-            ui.label(RichText::new("mp3 · ogg · flac · wav").small().weak());
+            ui.label(
+                RichText::new("mp3 · ogg · flac · wav · mp4 · m4a")
+                    .small()
+                    .weak(),
+            );
         });
 
         if let Some(error) = &self.error {

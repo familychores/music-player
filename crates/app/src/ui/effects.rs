@@ -96,8 +96,7 @@ fn header(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &mp_theme::Theme) {
         ui.vertical(|ui| {
             ui.label(
                 RichText::new("Эффекты")
-                    .size(24.0)
-                    .strong()
+                    .font(crate::ui::display_font(23.0))
                     .color(c32(theme.text)),
             );
             ui.label(

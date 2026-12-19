@@ -3,9 +3,9 @@ resolver = "2"
 members = ["crates/app", "crates/audio", "crates/theme", "crates/overlay"]
 
 [workspace.package]
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-license = "MIT OR Apache-2.0"
+license = "GPL-3.0-or-later"
 
 [workspace.dependencies]
 eframe = "=0.31.1"
@@ -21,6 +21,8 @@ toml = "=0.8.19"
 # Transitive pin: toml 0.8.19 fails to build with toml_edit >= 0.22.25.
 toml_edit = "=0.22.24"
 image = { version = "=0.25.5", default-features = false, features = ["png", "jpeg", "gif"] }
+# Enables AAC + MP4/M4A demuxing in the same Symphonia build used by kira.
+symphonia = { version = "=0.5.5", default-features = false, features = ["aac", "isomp4"] }
 
 [profile.release]
 opt-level = 3

@@ -1,12 +1,13 @@
 # Maintainer: music-player contributors <music-player@example.invalid>
 pkgname=music-player
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
-pkgdesc="Minimal local music player for Linux with cosmic themes, effects, cover art, GIF backgrounds and an overlay"
+pkgdesc="Music player for Linux with themes, effects, online link downloads, cover art, GIF backgrounds and an overlay"
 arch=('x86_64')
-url="https://github.com/kizar4ik/music-player"
-license=('MIT' 'Apache-2.0')
+url="https://github.com/familychores/music-player"
+license=('GPL-3.0-or-later')
 depends=('alsa-lib' 'pipewire' 'libxkbcommon' 'wayland' 'libx11' 'libxcursor' 'libxi' 'libxrandr' 'libglvnd' 'fontconfig' 'freetype2')
+optdepends=('yt-dlp: загрузка треков по ссылкам YouTube, VK, SoundCloud и других сайтов' 'ffmpeg: конвертация скачанного звука в mp3')
 makedepends=('cargo' 'rust')
 source=("music-player-$pkgver.tar.gz")
 sha256sums=('SKIP')
@@ -22,5 +23,6 @@ package() {
   install -Dm644 packaging/music-player.desktop "$pkgdir/usr/share/applications/music-player.desktop"
   install -Dm644 packaging/music-player.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/music-player.svg"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
+  install -Dm644 crates/app/assets/fonts/OFL-Nunito.txt "$pkgdir/usr/share/licenses/$pkgname/OFL-Nunito.txt"
+  install -Dm644 crates/app/assets/fonts/OFL-Comfortaa.txt "$pkgdir/usr/share/licenses/$pkgname/OFL-Comfortaa.txt"
 }

@@ -8,6 +8,8 @@ mod app;
 mod background;
 mod browser;
 mod cover;
+mod download;
+mod fonts;
 mod image_picker;
 mod settings;
 mod theme_art;

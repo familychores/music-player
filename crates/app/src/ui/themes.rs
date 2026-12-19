@@ -25,8 +25,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             ui.add_space(2.0);
             ui.label(
                 RichText::new("Темы и фон")
-                    .size(24.0)
-                    .strong()
+                    .font(crate::ui::display_font(23.0))
                     .color(c32(theme.text)),
             );
             ui.label(
@@ -265,7 +264,7 @@ fn theme_card(
         title_pos,
         Align2::LEFT_CENTER,
         builtin.label(),
-        FontId::proportional(14.0),
+        crate::ui::display_font(14.0),
         c32(palette.text),
     );
     let subtitle = if active {

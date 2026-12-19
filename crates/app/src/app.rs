@@ -15,6 +15,7 @@ use mp_theme::{Background, BuiltinTheme, Theme};
 use crate::background::BackgroundRenderer;
 use crate::browser::{BrowserAction, FileBrowser};
 use crate::cover::{self, CoverArt, ThumbCache};
+use crate::download::{self, DownloadMsg};
 use crate::image_picker::{ImagePick, ImagePicker};
 use crate::settings::{self, Settings};
 use crate::theme_art;
@@ -189,6 +190,15 @@ pub struct MusicPlayerApp {
     pending_position: Option<f64>,
     pending_playing: bool,
     pending_effects: Effects,
+    // --- online link downloads ---
+    download_tx: Sender<DownloadMsg>,
+    download_rx: Receiver<DownloadMsg>,
+    download_open: bool,
+    download_url: String,
+    download_busy: bool,
+    download_status: Option<(String, bool)>,
+    ytdlp_available: bool,
+    ffmpeg_available: bool,
     pub(crate) repeat: bool,
     // --- vinyl animation ---
     pub(crate) vinyl_angle: f32,
@@ -197,9 +207,11 @@ pub struct MusicPlayerApp {
 
 impl MusicPlayerApp {
     pub fn new(cc: &CreationContext<'_>) -> Self {
+        crate::fonts::install(&cc.egui_ctx);
         cc.egui_ctx.set_theme(egui::ThemePreference::Dark);
         let (prep_tx, prep_rx) = mpsc::channel();
         let (overlay_tx, overlay_rx) = mpsc::channel();
+        let (download_tx, download_rx) = mpsc::channel();
         let (loaded, settings_error) = Settings::load();
         let mut player = Player::new(loaded.device.as_deref());
         player.set_volume(loaded.volume);
@@ -303,6 +315,14 @@ impl MusicPlayerApp {
             pending_position: None,
             pending_playing: false,
             pending_effects: fx_draft,
+            download_tx,
+            download_rx,
+            download_open: false,
+            download_url: String::new(),
+            download_busy: false,
+            download_status: None,
+            ytdlp_available: false,
+            ffmpeg_available: false,
             repeat: loaded.repeat,
             vinyl_angle: 0.0,
             vinyl_velocity: 0.0,
@@ -734,6 +754,194 @@ impl MusicPlayerApp {
             self.notify("Ручная обложка убрана");
         } else {
             self.notify("У этого трека нет ручной обложки");
+        }
+    }
+
+    /// Opens the "download by link" window and probes yt-dlp/ffmpeg.
+    pub(crate) fn open_download(&mut self) {
+        self.refresh_download_tools();
+        self.download_open = true;
+    }
+
+    fn refresh_download_tools(&mut self) {
+        self.ytdlp_available = download::has_ytdlp();
+        self.ffmpeg_available = download::has_ffmpeg();
+    }
+
+    fn start_download(&mut self) {
+        if self.download_busy {
+            return;
+        }
+        match download::validate_url(&self.download_url) {
+            Ok(url) => {
+                self.refresh_download_tools();
+                let dest_dir = download::default_download_dir();
+                self.download_busy = true;
+                self.download_url = url.clone();
+                self.download_status = Some(("Скачивание…".to_string(), false));
+                download::spawn_download(self.download_tx.clone(), url, dest_dir);
+            }
+            Err(error) => {
+                self.download_status = Some((error, true));
+            }
+        }
+    }
+
+    fn poll_downloads(&mut self) {
+        while let Ok(msg) = self.download_rx.try_recv() {
+            self.download_busy = false;
+            match msg.result {
+                Ok(path) => {
+                    let name = path
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.display().to_string());
+                    self.download_status = Some((format!("Готово: {name}"), false));
+                    self.download_url.clear();
+                    self.refresh_download_tools();
+                    self.add_files(vec![path.clone()]);
+                    self.play_path(&path);
+                    self.notify("Трек скачан и добавлен в плейлист");
+                }
+                Err(error) => {
+                    self.refresh_download_tools();
+                    self.download_status = Some((error.clone(), true));
+                    self.notify_error(format!("Загрузка по ссылке: {error}"));
+                }
+            }
+        }
+    }
+
+    fn download_window(&mut self, ctx: &Context) {
+        if !self.download_open {
+            return;
+        }
+        let theme = self.theme.clone();
+        let mut open = self.download_open;
+        let mut close_clicked = false;
+        let mut url = self.download_url.clone();
+        let busy = self.download_busy;
+        let status = self.download_status.clone();
+        let ytdlp = self.ytdlp_available;
+        let ffmpeg = self.ffmpeg_available;
+        let dest = download::default_download_dir();
+        let mut start = false;
+        let mut refresh = false;
+
+        egui::Window::new("Скачать трек по ссылке")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(520.0)
+            .show(ctx, |ui| {
+                ui.set_max_width(540.0);
+                ui.label(
+                    RichText::new(
+                        "Вставьте ссылку на YouTube, VK, SoundCloud или другую страницу с треком — yt-dlp вытащит лучший звук. Прямые ссылки на mp3, ogg, flac, wav, mp4 и m4a скачиваются и без yt-dlp.",
+                    )
+                    .small()
+                    .color(c32(theme.text_muted)),
+                );
+                ui.add_space(8.0);
+                ui.add_enabled_ui(!busy, |ui| {
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut url)
+                            .hint_text("https://www.youtube.com/watch?v=…")
+                            .desired_width(f32::INFINITY),
+                    );
+                    if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        start = true;
+                    }
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(
+                        RichText::new(format!("Куда: {}", dest.display()))
+                            .small()
+                            .color(c32(theme.text_muted)),
+                    );
+                });
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    if ytdlp {
+                        ui::chip(ui, "yt-dlp готов", &theme);
+                        if ffmpeg {
+                            ui::chip(ui, "ffmpeg → mp3", &theme);
+                        } else {
+                            ui::chip(ui, "без ffmpeg (m4a/mp3)", &theme);
+                        }
+                    } else {
+                        ui.label(
+                            RichText::new(
+                                "yt-dlp ещё не установлен — при первой загрузке по ссылке плеер сам скачает его в ~/.local/share/music-player/bin (нужны curl/wget и python3).",
+                            )
+                            .small()
+                            .color(Color32::from_rgb(0xFF, 0xC8, 0x57)),
+                        );
+                    }
+                    if ui
+                        .small_button("Проверить снова")
+                        .on_hover_text("Повторно проверить наличие yt-dlp и ffmpeg")
+                        .clicked()
+                    {
+                        refresh = true;
+                    }
+                });
+                if let Some((text, is_error)) = &status {
+                    ui.add_space(6.0);
+                    let color = if *is_error {
+                        ui.visuals().error_fg_color
+                    } else if busy {
+                        c32(theme.accent)
+                    } else {
+                        c32(theme.text_muted)
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        if busy {
+                            ui.spinner();
+                        }
+                        ui.label(RichText::new(text).small().color(color));
+                    });
+                    if *is_error {
+                        ui.label(
+                            RichText::new(
+                                "Совет: для YouTube/VK нужны curl или wget (yt-dlp плеер скачает сам), а для прямых ссылок — расширение mp3, ogg, flac, wav, mp4 или m4a.",
+                            )
+                            .small()
+                            .color(c32(theme.text_muted)),
+                        );
+                    }
+                }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_enabled_ui(!busy, |ui| {
+                        if ui::primary_button(ui, "Скачать и включить", &theme).clicked() {
+                            start = true;
+                        }
+                    });
+                    if busy {
+                        ui.spinner();
+                        ui.label(RichText::new("Качаю…").small().color(c32(theme.text_muted)));
+                    }
+                    if ui::ghost_button(ui, "Закрыть", &theme).clicked() {
+                        close_clicked = true;
+                    }
+                });
+            });
+
+        if close_clicked {
+            open = false;
+        }
+        self.download_open = open;
+        self.download_url = url;
+        if refresh {
+            self.refresh_download_tools();
+        }
+        if start && !busy {
+            self.download_open = true;
+            self.start_download();
         }
     }
 
@@ -1292,6 +1500,7 @@ impl eframe::App for MusicPlayerApp {
 
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_workers();
+        self.poll_downloads();
         self.poll_overlay();
         self.poll_playback();
         self.handle_shortcuts(ctx);
@@ -1350,6 +1559,7 @@ impl eframe::App for MusicPlayerApp {
             });
 
         self.browser_window(ctx);
+        self.download_window(ctx);
         self.image_picker_window(ctx);
         self.notice_ui(ctx);
         self.sync_overlay(ctx);

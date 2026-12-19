@@ -2,14 +2,15 @@
 //!
 //! The overlay is a second viewport of the same process
 //! (`Context::show_viewport_deferred`), sharing state with the main window
-//! through [`OverlayShared`]. It is pinned to the top-center of the primary
-//! monitor and shows a compact theme-aware frosted-glass pill with cover art,
-//! title, artist, progress line, transport and volume. Theme-driven effects:
-//! glow, blur (frosted), neon and a pixel frame.
+//! through [`OverlayShared`]. It starts at the top-center of the primary
+//! monitor, and can be dragged anywhere by grabbing the card (except while
+//! click-through is enabled). It shows a compact theme-aware frosted-glass pill
+//! with cover art, title, artist, progress line, transport and volume.
+//! Theme-driven effects: glow, blur (frosted), neon and a pixel frame.
 
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use egui::{
     pos2, vec2, CentralPanel, Color32, FontId, Frame, Layout, Painter, Pos2, Rect, RichText, Sense,
@@ -21,17 +22,13 @@ use mp_theme::{Rgba, Theme};
 /// Hash key of the overlay viewport id.
 pub const VIEWPORT_KEY: &str = "music-player-overlay";
 /// Size of the compact overlay pill: width, height (points).
-pub const COMPACT_SIZE: [f32; 2] = [420.0, 68.0];
-/// Distance from the top edge of the monitor (points).
+pub const COMPACT_SIZE: [f32; 2] = [420.0, 72.0];
+/// Distance from the top edge of the monitor (points) for the initial placement.
 pub const TOP_MARGIN: f32 = 12.0;
 /// The overlay repaints at most this often while idle/paused.
 pub const REDRAW_INTERVAL: Duration = Duration::from_secs(1);
 /// Faster repaint cadence while playing so the progress stays alive.
 pub const PLAYING_REDRAW_INTERVAL: Duration = Duration::from_millis(140);
-/// Minimum time between forced re-pinning requests to the window manager.
-const PIN_RETRY: Duration = Duration::from_millis(400);
-/// How long the window position must stay unchanged before it becomes the pin anchor.
-const PIN_SETTLE: Duration = Duration::from_millis(350);
 
 /// Returns the overlay [`ViewportId`].
 pub fn viewport_id() -> ViewportId {
@@ -90,9 +87,6 @@ pub struct OverlayShared {
     pub model: Mutex<OverlayModel>,
     pub theme: Mutex<Theme>,
     pub config: Mutex<OverlayConfig>,
-    pin_anchor: Mutex<Option<[f32; 2]>>,
-    pin_seen: Mutex<Option<(Instant, [f32; 2])>>,
-    pin_last_cmd: Mutex<Option<Instant>>,
     cover: Mutex<Option<TextureHandle>>,
     cover_key: Mutex<Option<String>>,
 }
@@ -103,9 +97,6 @@ impl OverlayShared {
             model: Mutex::new(model),
             theme: Mutex::new(theme),
             config: Mutex::new(config),
-            pin_anchor: Mutex::new(None),
-            pin_seen: Mutex::new(None),
-            pin_last_cmd: Mutex::new(None),
             cover: Mutex::new(None),
             cover_key: Mutex::new(None),
         })
@@ -385,9 +376,6 @@ fn pinned_position(monitor: egui::Vec2) -> Option<[f32; 2]> {
 pub fn show(ctx: &egui::Context, shared: &Arc<OverlayShared>, actions: &Sender<OverlayAction>) {
     let config = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
     if !config.visible {
-        // Forget the anchor so the next show re-anchors a fresh window.
-        *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *shared.pin_seen.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return;
     }
     let monitor = ctx.input(|i| i.viewport().monitor_size);
@@ -433,66 +421,6 @@ fn draw_overlay(ctx: &egui::Context, shared: &OverlayShared, actions: &Sender<Ov
     let config = shared.config.lock().map(|c| c.clone()).unwrap_or_default();
     let model = shared.model.lock().map(|m| m.clone()).unwrap_or_default();
     let opacity = config.opacity;
-
-    // Glue the window to the top-center of the primary monitor. The window
-    // manager may clamp the very first placement to the work area (below a
-    // top panel), so wait for the initial position to settle and remember it
-    // as the anchor; any later drift is snapped back to that anchor.
-    if let (Some(monitor), Some(outer)) = (
-        ctx.input(|i| i.viewport().monitor_size),
-        ctx.input(|i| i.viewport().outer_rect),
-    ) {
-        let actual = [outer.min.x, outer.min.y];
-        let centered_x = ((monitor.x - COMPACT_SIZE[0]) * 0.5).max(0.0);
-        let anchor = *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner());
-        let mut command = None;
-        if let Some(anchor) = anchor {
-            if (actual[0] - anchor[0]).abs() > 1.0 || (actual[1] - anchor[1]).abs() > 1.0 {
-                command = Some(anchor);
-            }
-        } else {
-            let mut seen = shared.pin_seen.lock().unwrap_or_else(|e| e.into_inner());
-            let settled = match *seen {
-                Some((at, prev))
-                    if (prev[0] - actual[0]).abs() <= 0.75
-                        && (prev[1] - actual[1]).abs() <= 0.75 =>
-                {
-                    at.elapsed() >= PIN_SETTLE
-                }
-                _ => false,
-            };
-            if settled {
-                let mut target = actual;
-                if (target[0] - centered_x).abs() > 1.0 {
-                    // Still off-center: nudge horizontally and wait again.
-                    target[0] = centered_x;
-                    command = Some(target);
-                    *seen = Some((Instant::now(), actual));
-                } else {
-                    *shared.pin_anchor.lock().unwrap_or_else(|e| e.into_inner()) = Some(actual);
-                    *seen = None;
-                }
-            } else {
-                match *seen {
-                    Some((_, prev))
-                        if (prev[0] - actual[0]).abs() <= 0.75
-                            && (prev[1] - actual[1]).abs() <= 0.75 => {}
-                    _ => *seen = Some((Instant::now(), actual)),
-                }
-            }
-        }
-        if let Some(target) = command {
-            let mut last = shared
-                .pin_last_cmd
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
-            let retry = last.is_none_or(|at| at.elapsed() >= PIN_RETRY);
-            if retry {
-                *last = Some(Instant::now());
-                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos2(target[0], target[1])));
-            }
-        }
-    }
 
     if ctx.input(|i| i.viewport().close_requested()) {
         let _ = actions.send(OverlayAction::Close);
@@ -709,6 +637,15 @@ fn compact_ui(
     let painter = ui.painter().clone();
     draw_card(&painter, full, theme, opacity, 24.0);
 
+    // Grab the card to move the frameless window. Controls and the progress
+    // line are added later, so they take pointer priority over this region.
+    let drag = ui
+        .interact(full, ui.id().with("overlay-drag"), Sense::click_and_drag())
+        .on_hover_cursor(egui::CursorIcon::Grab);
+    if drag.drag_started() {
+        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+    }
+
     let card = full.shrink(7.0);
     let content = card.shrink2(vec2(12.0, 9.0));
     let text = tint(theme.text, opacity);
@@ -742,7 +679,7 @@ fn compact_ui(
     };
     let text_x = cover_rect.right() + 10.0;
     let text_w = (controls_left - text_x).max(40.0);
-    let title_rect = Rect::from_min_size(pos2(text_x, content.top() + 1.0), vec2(text_w, 19.0));
+    let title_rect = Rect::from_min_size(pos2(text_x, content.top()), vec2(text_w, 18.0));
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(title_rect)
@@ -759,7 +696,7 @@ fn compact_ui(
             );
         },
     );
-    let artist_rect = Rect::from_min_size(pos2(text_x, content.top() + 19.0), vec2(text_w, 16.0));
+    let artist_rect = Rect::from_min_size(pos2(text_x, content.top() + 17.0), vec2(text_w, 15.0));
     ui.scope_builder(
         UiBuilder::new()
             .max_rect(artist_rect)
@@ -918,7 +855,7 @@ mod tests {
             viewport_id(),
             ViewportId::from_hash_of("music-player-overlay")
         );
-        assert_eq!(COMPACT_SIZE, [420.0, 68.0]);
+        assert_eq!(COMPACT_SIZE, [420.0, 72.0]);
         assert_eq!(REDRAW_INTERVAL, Duration::from_secs(1));
         let config = OverlayConfig::default();
         assert!(!config.click_through, "click-through is off by default");

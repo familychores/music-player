@@ -66,8 +66,7 @@ fn header(ui: &mut Ui, theme: &Theme) {
         ui.vertical(|ui| {
             ui.label(
                 RichText::new("Настройки")
-                    .size(24.0)
-                    .strong()
+                    .font(crate::ui::display_font(23.0))
                     .color(c32(theme.text)),
             );
             ui.label(
@@ -431,7 +430,7 @@ fn overlay_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             theme,
             Icon::Overlay,
             "Оверлей",
-            "Компактная стеклянная плашка поверх всех окон без рамки, намертво закреплена сверху по центру.",
+            "Компактная стеклянная плашка поверх всех окон без рамки. Её можно перетаскивать мышью, взяв за карточку; при «Сквозных кликах» перетаскивание и кнопки отключаются.",
         );
         ui.add_space(8.0);
         let gap = 10.0;
@@ -451,7 +450,7 @@ fn overlay_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
             toggle_tile(
                 ui,
                 "Сквозные клики",
-                "мышь проходит сквозь",
+                "мышь проходит сквозь (без перетаскивания)",
                 &mut app.overlay_config.click_through,
                 theme,
                 Icon::Expand,
@@ -479,7 +478,7 @@ fn overlay_card(app: &mut MusicPlayerApp, ui: &mut Ui, theme: &Theme) {
                 c32(theme.accent),
             );
             ui.label(
-                RichText::new("Позиция закреплена: сверху по центру экрана")
+                RichText::new("Перетаскивается мышью за карточку · старт сверху по центру")
                     .small()
                     .color(c32(theme.text_muted)),
             );
@@ -508,7 +507,7 @@ fn overlay_preview(ui: &mut Ui, theme: &Theme, config: &mp_overlay::OverlayConfi
     painter.text(
         pos2(rect.left() + 14.0, rect.top() + 14.0),
         Align2::LEFT_CENTER,
-        "ПРЕДПРОСМОТР ОВЕРЛЕЯ · СВЕРХУ ПО ЦЕНТРУ",
+        "ПРЕДПРОСМОТР ОВЕРЛЕЯ · ПЕРЕТАСКИВАЕТСЯ МЫШЬЮ",
         FontId::proportional(8.5),
         c32(theme.text_muted),
     );

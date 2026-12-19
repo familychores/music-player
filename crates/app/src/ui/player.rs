@@ -107,8 +107,7 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             ui.add(
                 egui::Label::new(
                     RichText::new(&title)
-                        .size(27.0)
-                        .strong()
+                        .font(crate::ui::display_font(27.0))
                         .color(c32(theme.text)),
                 )
                 .truncate(),
@@ -196,13 +195,19 @@ pub fn show(app: &mut MusicPlayerApp, ui: &mut Ui) {
             });
 
             ui.add_space(10.0);
-            let action_gap = 10.0;
-            let action_w = ((ui.available_width() - action_gap * 3.0) / 4.0).clamp(96.0, 132.0);
-            let actions_total = action_w * 4.0 + action_gap * 3.0;
+            let action_gap = 8.0;
+            let action_w = ((ui.available_width() - action_gap * 4.0) / 5.0).clamp(88.0, 126.0);
+            let actions_total = action_w * 5.0 + action_gap * 4.0;
             ui::centered_row(ui, actions_total, 34.0, action_gap, |ui| {
                 if ui::sized_button(ui, "Добавить файлы", &theme, false, action_w, 34.0).clicked()
                 {
                     app.open_browser();
+                }
+                if ui::sized_button(ui, "Скачать по ссылке", &theme, false, action_w, 34.0)
+                    .on_hover_text("YouTube, VK, SoundCloud или прямая ссылка на аудиофайл")
+                    .clicked()
+                {
+                    app.open_download();
                 }
                 if ui::sized_button(ui, "Обложка…", &theme, false, action_w, 34.0)
                     .on_hover_text("Выбрать картинку для текущего трека (PNG / JPEG / GIF)")
@@ -471,7 +476,7 @@ pub fn playlist(app: &mut MusicPlayerApp, ui: &mut Ui) {
                     );
                     ui.label(
                         RichText::new(
-                            "Нажмите «Добавить» или перетащите mp3, ogg, flac, wav в окно.",
+                            "Нажмите «Добавить» или перетащите mp3, ogg, flac, wav, mp4, m4a в окно.",
                         )
                         .small()
                         .color(c32(theme.text_muted)),

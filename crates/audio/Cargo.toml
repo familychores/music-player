@@ -11,6 +11,8 @@ serde.workspace = true
 vf_audio.workspace = true
 vf_audio-fx.workspace = true
 vf_audio-player.workspace = true
+# Feature-unification only: turns on AAC/MP4 support inside kira's Symphonia.
+symphonia.workspace = true
 
 [dev-dependencies]
 toml.workspace = true

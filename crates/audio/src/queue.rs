@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 /// File extensions the player can decode (via kira/symphonia).
-pub const SUPPORTED_EXTENSIONS: [&str; 4] = ["mp3", "ogg", "flac", "wav"];
+pub const SUPPORTED_EXTENSIONS: [&str; 6] = ["mp3", "ogg", "flac", "wav", "mp4", "m4a"];
 
 /// Returns `true` if `path` has a supported audio extension (case-insensitive).
 pub fn is_supported_audio(path: &Path) -> bool {
@@ -187,6 +187,9 @@ mod tests {
     fn extensions() {
         assert!(is_supported_audio(Path::new("x.MP3")));
         assert!(is_supported_audio(Path::new("x.flac")));
+        assert!(is_supported_audio(Path::new("x.MP4")));
+        assert!(is_supported_audio(Path::new("x.m4a")));
+        assert!(is_supported_audio(Path::new("x.WAV")));
         assert!(!is_supported_audio(Path::new("x.txt")));
         assert!(!is_supported_audio(Path::new("noext")));
     }
