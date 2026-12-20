@@ -200,6 +200,7 @@ jobs:
           Copy-Item "target/release/music-player.exe" "$stage/music-player.exe"
           Copy-Item "crates/app/assets/music-player.ico" "$stage/music-player.ico"
           Copy-Item "packaging/windows/README.txt" "$stage/README.txt"
+          Copy-Item "packaging/windows/README.ru.txt" "$stage/README.ru.txt"
           Copy-Item "packaging/music-player.png" "$stage/music-player.png"
           Copy-Item "LICENSE" "$stage/LICENSE"
           Compress-Archive -Path "$stage/*" -DestinationPath "dist/music-player-$version-windows-x86_64.zip" -Force

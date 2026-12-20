@@ -1,6 +1,6 @@
 # Maintainer: music-player contributors <music-player@example.invalid>
 pkgname=music-player
-pkgver=0.3.0
+pkgver=0.3.1
 pkgrel=1
 pkgdesc="Music player with themes, effects, online link downloads, cover art, GIF backgrounds and an overlay"
 arch=('x86_64')

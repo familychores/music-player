@@ -18,6 +18,10 @@
   <img alt="Platform" src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey?logo=windows">
 </p>
 
+<p align="center">
+  <b>Русская версия</b> · <a href="README.en.md">English</a>
+</p>
+
 ## Быстрая установка (для новичков)
 
 ### Linux (x86_64)
@@ -41,13 +45,13 @@ curl -fsSL https://raw.githubusercontent.com/familychores/music-player/master/in
 `sudo` не нужен. Если хочется поставить конкретную версию или не запускать плеер сразу:
 
 ```bash
-MUSIC_PLAYER_VERSION=0.3.0 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
+MUSIC_PLAYER_VERSION=0.3.1 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
 ```
 
-Можно и вручную: скачайте `music-player-0.3.0-x86_64.AppImage` со страницы
+Можно и вручную: скачайте `music-player-0.3.1-x86_64.AppImage` со страницы
 [Releases](https://github.com/familychores/music-player/releases), выдайте файлу право на
 запуск (`chmod +x music-player-*.AppImage`) и дважды кликните по нему. Если системе не
-хватает `libfuse2`, запустите `./music-player-0.2.0-x86_64.AppImage --appimage-extract-and-run`
+хватает `libfuse2`, запустите `./music-player-0.3.1-x86_64.AppImage --appimage-extract-and-run`
 или просто используйте `install.sh` выше. Пакеты `.deb`, `.rpm` и `PKGBUILD` для Arch тоже
 лежат в релизах.
 
@@ -61,15 +65,15 @@ irm https://raw.githubusercontent.com/familychores/music-player/master/install.p
 
 Скрипт `install.ps1`:
 
-- скачает готовый архив **music-player-0.3.0-windows-x86_64.zip** последнего релиза;
+- скачает готовый архив **music-player-0.3.1-windows-x86_64.zip** последнего релиза;
 - распакует его в `%LOCALAPPDATA%\Programs\music-player`;
 - создаст ярлык **Music Player** в меню «Пуск» и на рабочем столе (с той же иконкой);
 - положит `yt-dlp.exe` в `%LOCALAPPDATA%\music-player\bin` (если его ещё нет);
 - запустит плеер.
 
-`$env:MUSIC_PLAYER_VERSION = "0.3.0"` и `$env:MUSIC_PLAYER_NO_LAUNCH = "1"` в PowerShell
+`$env:MUSIC_PLAYER_VERSION = "0.3.1"` и `$env:MUSIC_PLAYER_NO_LAUNCH = "1"` в PowerShell
 работают так же, как переменные окружения Linux-установщика. Если хочется без установщика —
-скачайте `music-player-0.3.0-windows-x86_64.zip` со страницы
+скачайте `music-player-0.3.1-windows-x86_64.zip` со страницы
 [Releases](https://github.com/familychores/music-player/releases), распакуйте в любую папку и
 запустите `music-player.exe`. Сборка без подписи, поэтому SmartScreen может спросить
 подтверждение: «Подробнее» → «Выполнить в любом случае». `yt-dlp.exe` плеер при необходимости
@@ -328,7 +332,8 @@ cargo build --release --locked -p music-player
 - `install.ps1` — установка для Windows: zip последнего релиза, распаковка в
   `%LOCALAPPDATA%\Programs\music-player`, ярлыки в «Пуск» и на рабочем столе, `yt-dlp.exe`
   и автозапуск;
-- `packaging/windows/README.txt` — инструкция, которая кладётся внутрь Windows-архива;
+- `packaging/windows/README.txt` — английская инструкция для Windows-архива;
+- `packaging/windows/README.ru.txt` — русская инструкция для Windows-архива;
 - `music-player.desktop` — ярлык рабочего стола (`Exec=music-player`, `Icon=music-player`);
 - `music-player.svg` — векторная иконка (нарисована вручную, без растровых ресурсов);
 - `music-player.png` — растровая версия иконки 512×512;
@@ -345,7 +350,7 @@ cargo build --release --locked -p music-player
 
 ```bash
 # AppImage (нужны curl, sha256sum, squashfs-tools)
-VERSION=0.3.0
+VERSION=0.3.1
 packaging/make-appimage.sh "$VERSION" target/release/music-player \
   "dist/music-player-$VERSION-x86_64.AppImage"
 
@@ -370,7 +375,7 @@ cp crates/app/assets/music-player.ico packaging/windows/README.txt \
 
 ## CI и релизы
 
-`.github/workflows/release.yml` запускается на push тегов `v*` (например, `v0.3.0`) и
+`.github/workflows/release.yml` запускается на push тегов `v*` (например, `v0.3.1`) и
 вручную через `workflow_dispatch` (версия должна совпадать с версией в `Cargo.toml`).
 Окружения: `ubuntu-22.04` (Rust `1.100.1`, `cargo-deb 3.8.0`, `cargo-generate-rpm 0.21.1`)
 и `windows-latest` (Rust `1.100.1`, MSVC).
@@ -382,7 +387,7 @@ Workflow состоит из трёх job'ов:
    собирает release-бинарник, исходный архив `music-player-$VERSION.tar.gz`, AppImage, DEB и
    RPM, готовит `PKGBUILD` с подставленным `pkgver` и SHA-256 архива;
 2. **windows** — запускает clippy и тесты, собирает `music-player.exe`, упаковывает
-   `music-player-$VERSION-windows-x86_64.zip` (exe, иконка, README, PNG, LICENSE);
+   `music-player-$VERSION-windows-x86_64.zip` (exe, иконка, английский и русский README, PNG, LICENSE);
 3. **publish** (только для тега) — скачивает оба набора артефактов, считает
    `SHA256SUMS` по всем файлам и публикует GitHub Release (AppImage, DEB, RPM, PKGBUILD,
    исходник, Windows-zip и контрольные суммы). Для ручного запуска публикация не происходит,
@@ -391,6 +396,7 @@ Workflow состоит из трёх job'ов:
 ## Структура проекта
 
 ```text
+README.en.md — English documentation
 crates/
   app/      — приложение eframe/egui: состояние, воркеры подготовки звука, загрузка по
               ссылкам, встроенные шрифты, фоны, погода, обложки (ручные + встроенные из
@@ -400,7 +406,7 @@ crates/
   theme/    — модель темы, девять встроенных тем, сериализация TOML, оверлей-эффекты
   overlay/  — отдельное прозрачное перетаскиваемое окно оверлея (egui viewport)
 packaging/  — desktop-файл, SVG/PNG/ICO-иконки, PKGBUILD, RPM spec, скрипт AppImage,
-              README для Windows-архива
+              README для Windows-архива (English + Russian)
 install.sh  — простая установка готового релиза для новичков (Linux)
 install.ps1 — простая установка готового релиза для новичков (Windows)
 .github/    — workflow релизной сборки (Linux + Windows + публикация)

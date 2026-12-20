@@ -8,7 +8,7 @@
 #
 # Использование:
 #   curl -fsSL https://raw.githubusercontent.com/familychores/music-player/master/install.sh | bash
-#   MUSIC_PLAYER_VERSION=0.3.0 ./install.sh
+#   MUSIC_PLAYER_VERSION=0.3.1 ./install.sh
 #   MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
 set -euo pipefail
 
@@ -61,7 +61,7 @@ else
     fi
   fi
 fi
-[ -n "$ASSET_URL" ] || fail "Не удалось найти релиз. Проверьте интернет или повторите с MUSIC_PLAYER_VERSION=0.2.0."
+[ -n "$ASSET_URL" ] || fail "Не удалось найти релиз. Проверьте интернет или повторите с MUSIC_PLAYER_VERSION=0.3.1."
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

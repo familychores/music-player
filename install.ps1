@@ -4,7 +4,7 @@
 #   irm https://raw.githubusercontent.com/familychores/music-player/master/install.ps1 | iex
 #
 # Переменные окружения (необязательно):
-#   $env:MUSIC_PLAYER_VERSION = "0.3.0"   # конкретная версия
+#   $env:MUSIC_PLAYER_VERSION = "0.3.1"   # конкретная версия
 #   $env:MUSIC_PLAYER_NO_LAUNCH = "1"     # не запускать плеер после установки
 #
 # Скрипт скачивает готовый zip последнего релиза, распаковывает его в

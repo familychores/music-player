@@ -1,5 +1,5 @@
 Name:           music-player
-Version:        0.3.0
+Version:        0.3.1
 Release:        1%{?dist}
 Summary:        Music player with themes, effects, online link downloads, cover art and GIF backgrounds
 
@@ -54,6 +54,8 @@ install -Dm644 packaging/music-player.svg %{buildroot}%{_datadir}/icons/hicolor/
 %license crates/app/assets/fonts/OFL-Nunito.txt crates/app/assets/fonts/OFL-Comfortaa.txt
 
 %changelog
+* Sun Dec 20 2026 music-player contributors <music-player@example.invalid> - 0.3.1-1
+- English README and bilingual Windows archive docs
 * Sat Dec 19 2026 music-player contributors <music-player@example.invalid> - 0.3.0-1
 - Windows x86_64 build and portable zip, Windows installer, embedded exe icon
 * Sat Dec 19 2026 music-player contributors <music-player@example.invalid> - 0.2.0-1
