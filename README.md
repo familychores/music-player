@@ -5,11 +5,11 @@
 <h1 align="center">Super Femboy Music Player</h1>
 
 <p align="center">
-  Нативный музыкальный проигрыватель для Linux и Windows на Rust (eframe/egui + kira):<br>
-  mp3, ogg, flac, wav, mp4 и m4a, загрузка треков по ссылкам YouTube / VK / SoundCloud и прямым ссылкам,<br>
-  эффекты обработки звука в фоновых потоках, милые встроенные шрифты с кириллицей,<br>
-  тёмная тема по умолчанию, космические темы, фоны PNG / JPEG / GIF, встроенные обложки,<br>
-  погода (дождь / снег), перетаскиваемый компактный оверлей и сохранение настроек в каталоге пользователя.
+  A native music player for Linux and Windows written in Rust (eframe/egui + kira):<br>
+  mp3, ogg, flac, wav, mp4 and m4a, downloads from YouTube / VK / SoundCloud and direct links,<br>
+  audio effects rendered in background threads, cute bundled fonts with Cyrillic support,<br>
+  a calm dark theme by default, space themes, PNG / JPEG / GIF backgrounds, embedded covers,<br>
+  weather (rain / snow), a draggable compact overlay and settings stored in the user profile.
 </p>
 
 <p align="center">
@@ -19,264 +19,268 @@
 </p>
 
 <p align="center">
-  <b>Русская версия</b> · <a href="README.en.md">English</a>
+  <b>English</b> · <a href="README.ru.md">Русская версия</a>
 </p>
 
-## Быстрая установка (для новичков)
+> **Note:** the application interface is currently in Russian. This README explains the player
+> and every important action in English.
+
+## Quick install (beginner friendly)
 
 ### Linux (x86_64)
 
-Ничего собирать и настраивать не нужно — вставьте одну команду в терминал:
+Nothing to build or configure — paste one command into a terminal:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/familychores/music-player/master/install.sh | bash
 ```
 
-Скрипт `install.sh`:
+The `install.sh` script:
 
-- скачает готовый **AppImage** последнего релиза (Linux x86_64);
-- распакует его в `~/.local/share/music-player` (поэтому **FUSE не нужен**) и создаст
-  лаунчер `~/.local/bin/music-player`;
-- добавит ярлык **Music Player** в меню приложений и иконку;
-- положит `yt-dlp` в `~/.local/bin` (если его ещё нет), чтобы сразу работали ссылки
-  YouTube / VK / SoundCloud;
-- запустит плеер, если есть графический сеанс.
+- downloads the ready-made **AppImage** of the latest release (Linux x86_64);
+- extracts it into `~/.local/share/music-player` (so **FUSE is not required**) and creates the
+  `~/.local/bin/music-player` launcher;
+- adds a **Music Player** entry to the application menu with its icon;
+- installs `yt-dlp` into `~/.local/bin` (if missing) so YouTube / VK / SoundCloud links work
+  immediately;
+- starts the player when a graphical session is available.
 
-`sudo` не нужен. Если хочется поставить конкретную версию или не запускать плеер сразу:
+No `sudo` is needed. To install a specific version or skip the automatic start:
 
 ```bash
 MUSIC_PLAYER_VERSION=0.3.1 MUSIC_PLAYER_NO_LAUNCH=1 ./install.sh
 ```
 
-Можно и вручную: скачайте `music-player-0.3.1-x86_64.AppImage` со страницы
-[Releases](https://github.com/familychores/music-player/releases), выдайте файлу право на
-запуск (`chmod +x music-player-*.AppImage`) и дважды кликните по нему. Если системе не
-хватает `libfuse2`, запустите `./music-player-0.3.1-x86_64.AppImage --appimage-extract-and-run`
-или просто используйте `install.sh` выше. Пакеты `.deb`, `.rpm` и `PKGBUILD` для Arch тоже
-лежат в релизах.
+You can also install manually: download `music-player-0.3.1-x86_64.AppImage` from the
+[Releases](https://github.com/familychores/music-player/releases) page, make it executable
+(`chmod +x music-player-*.AppImage`) and double-click it. If your system lacks `libfuse2`,
+run `./music-player-0.3.1-x86_64.AppImage --appimage-extract-and-run` or simply use
+`install.sh` above. `.deb`, `.rpm` packages and a `PKGBUILD` for Arch are published with every
+release as well.
 
 ### Windows 10/11 (x64)
 
-Ничего собирать не нужно. Откройте **PowerShell** и вставьте одну команду:
+Nothing to build. Open **PowerShell** and paste one command:
 
 ```powershell
 irm https://raw.githubusercontent.com/familychores/music-player/master/install.ps1 | iex
 ```
 
-Скрипт `install.ps1`:
+The `install.ps1` script:
 
-- скачает готовый архив **music-player-0.3.1-windows-x86_64.zip** последнего релиза;
-- распакует его в `%LOCALAPPDATA%\Programs\music-player`;
-- создаст ярлык **Music Player** в меню «Пуск» и на рабочем столе (с той же иконкой);
-- положит `yt-dlp.exe` в `%LOCALAPPDATA%\music-player\bin` (если его ещё нет);
-- запустит плеер.
+- downloads the ready-made **music-player-0.3.1-windows-x86_64.zip** from the latest release;
+- extracts it into `%LOCALAPPDATA%\Programs\music-player`;
+- creates a **Music Player** shortcut in the Start menu and on the desktop (with the same icon);
+- installs `yt-dlp.exe` into `%LOCALAPPDATA%\music-player\bin` (if missing);
+- starts the player.
 
-`$env:MUSIC_PLAYER_VERSION = "0.3.1"` и `$env:MUSIC_PLAYER_NO_LAUNCH = "1"` в PowerShell
-работают так же, как переменные окружения Linux-установщика. Если хочется без установщика —
-скачайте `music-player-0.3.1-windows-x86_64.zip` со страницы
-[Releases](https://github.com/familychores/music-player/releases), распакуйте в любую папку и
-запустите `music-player.exe`. Сборка без подписи, поэтому SmartScreen может спросить
-подтверждение: «Подробнее» → «Выполнить в любом случае». `yt-dlp.exe` плеер при необходимости
-скачает сам (в Windows 10/11 уже есть `curl.exe`), а `ffmpeg.exe` нужен только для конвертации
-в mp3 — без него плеер сохраняет лучший совместимый формат (m4a, mp3, ogg, flac или wav).
+`$env:MUSIC_PLAYER_VERSION = "0.3.1"` and `$env:MUSIC_PLAYER_NO_LAUNCH = "1"` work in
+PowerShell the same way as the Linux installer environment variables. If you prefer a portable
+copy, download `music-player-0.3.1-windows-x86_64.zip` from
+[Releases](https://github.com/familychores/music-player/releases), extract it into any folder
+and run `music-player.exe`. The build is not code-signed, so SmartScreen may ask for
+confirmation: **More info** → **Run anyway**. `yt-dlp.exe` is downloaded automatically when
+needed (Windows 10/11 already includes `curl.exe`), and `ffmpeg.exe` is only required for mp3
+conversion — without it the player keeps the best compatible format (m4a, mp3, ogg, flac or
+wav).
 
-## Возможности
+## Features
 
-- **Форматы.** Локальные файлы **mp3, ogg, flac, wav, mp4 и m4a** (AAC в MP4-контейнере).
-  WAV и MP4/M4A декодируются через kira/Symphonia; для mp4/m4a включены демаксер ISO MP4 и
-  AAC-кодек. Поддержка форматов общая для обычного воспроизведения, потокового старта и
-  эффектов.
-- **Загрузка по ссылке.** Кнопка «Скачать по ссылке» на вкладке «Плеер» открывает окошко:
-  вставьте ссылку и нажмите «Скачать и включить». Для YouTube, VK, SoundCloud и тысяч других
-  сайтов используется `yt-dlp` (если есть `ffmpeg`, звук конвертируется в mp3; без него
-  выбирается лучший совместимый формат — m4a, mp3, ogg, flac или wav). Прямые `http(s)`-ссылки
-  на поддерживаемый аудиофайл скачиваются через `curl`/`wget` даже без `yt-dlp`. Если `yt-dlp`
-  ещё не установлен, при первой загрузке по ссылке YouTube/VK/SoundCloud плеер сам скачает
-  официальную сборку в `~/.local/share/music-player/bin/yt-dlp` (Linux; нужны `curl` или
-  `wget` и `python3`) или в `%LOCALAPPDATA%\music-player\bin\yt-dlp.exe` (Windows; нужен
-  только встроенный `curl.exe`) — ничего вручную ставить не нужно. Скачивание идёт в фоновом
-  потоке, файл сохраняется в `<Музыка>/Music Player` (`~/Music/Music Player` на Linux,
-  `C:\Users\<вы>\Music\Music Player` на Windows; с уникальным именем, без перезаписи),
-  добавляется в плейлист и сразу включается. Окошко показывает, найден ли `yt-dlp` и `ffmpeg`,
-  и понятно объясняет ошибку, если ссылка не подошла.
-- **Шрифты.** В бинарник встроены **Nunito** (основной текст) и **Comfortaa** (заголовки и
-  название трека) с полной кириллицей — милый округлый вид не зависит от системных шрифтов.
-  Оба шрифта распространяются по лицензии SIL OFL 1.1 (тексты в
+- **Formats.** Local **mp3, ogg, flac, wav, mp4 and m4a** files (AAC inside an MP4 container).
+  WAV and MP4/M4A are decoded through kira/Symphonia; the ISO MP4 demuxer and the AAC codec
+  are enabled for mp4/m4a. Format support is shared by normal playback, streaming start and
+  effects.
+- **Downloading from a link.** The **Download from link** button on the **Player** tab opens a
+  window: paste a link and press **Download and play**. YouTube, VK, SoundCloud and thousands
+  of other sites are handled by `yt-dlp` (with `ffmpeg` the audio is converted to mp3; without
+  it the best compatible format is chosen — m4a, mp3, ogg, flac or wav). Direct `http(s)`
+  links to a supported audio file are downloaded with `curl`/`wget` even without `yt-dlp`.
+  If `yt-dlp` is not installed yet, the first YouTube/VK/SoundCloud download makes the player
+  fetch the official build into `~/.local/share/music-player/bin/yt-dlp` (Linux; `curl` or
+  `wget` and `python3` required) or into `%LOCALAPPDATA%\music-player\bin\yt-dlp.exe` (Windows;
+  only the built-in `curl.exe` is required) — no manual setup. Downloads run on a background
+  thread, the file is saved into `<Music>/Music Player` (`~/Music/Music Player` on Linux,
+  `C:\Users\<you>\Music\Music Player` on Windows; unique names, never overwrites), appended to
+  the playlist and started immediately. The window shows whether `yt-dlp` and `ffmpeg` were
+  found and explains the problem when a link is not supported.
+- **Fonts.** **Nunito** (body text) and **Comfortaa** (headings and track title) with full
+  Cyrillic support are embedded into the binary — the cute rounded look does not depend on
+  system fonts. Both fonts are distributed under the SIL OFL 1.1 license (texts are in
   `crates/app/assets/fonts/`).
-- **Плеер.** Плейлист в левой панели (обложки, названия, длительности, подсветка активного
-  трека, счётчик «Всего треков: N»), большая стеклянная карточка «Сейчас играет» с виниловой
-  пластинкой и обложкой в центре, нижняя мини-панель с полосой перемотки, громкостью и кнопкой
-  раскрытия, правая вертикальная панель вкладок.
-- **Быстрый запуск и плавный интерфейс.** Файлы без активных эффектов не декодируются
-  целиком перед стартом: читается только заголовок, а звук потоково декодируется kira во
-  время воспроизведения. С активными эффектами файл декодируется один раз в рабочем потоке
-  и обрабатывается за один проход (быстрый путь для усиления и 8D). Запуск трека или смена
-  эффектов не замораживают окно; позиция и состояние паузы сохраняются, устаревшие
-  результаты отбрасываются по номеру поколения.
-- **Эффекты (vf_audio-fx).** Усиление, ускорение/замедление, nightcore, bass boost,
-  реверберация, эхо и 8D-панорама. Вкладка оформлена карточками с пресетами, живой полосой
-  эквалайзера и цепочкой обработки; пересчёт идёт в фоновом потоке.
-- **Темы.** Девять встроенных тем. По умолчанию при первом запуске включается обычная
-  тёмная тема `dark` в стиле Discord / TikTok / Roblox — без синего свечения, звёзд и
-  полупрозрачности. Остальные темы: `cosmos` («Космос»), `aurora`, `sakura`, `ocean`,
-  `sunset`, `neon`, светлая `pearl` («Жемчуг») и `vietnam-pig` («Вьетнамская свинка») с
-  настоящим фото взрослой толстой вьетнамской свиньи. Любую тему можно взять за основу и
-  доработать в простом визуальном редакторе (название, 12 цветов, скругление, прозрачность,
-  эффекты) или в TOML.
-- **Фон окна.** Градиент темы, сплошной цвет, градиент, процедурное свечение или ваша картинка
-  **PNG / JPEG / GIF** (анимированный GIF проигрывается). Картинка декодируется в фоновом
-  потоке, масштабируется по принципу cover; GIF ограничен 96 кадрами и шириной 1280 px,
-  статичные изображения — 1920 px.
-- **Погода.** Процедурный дождь или снег поверх фона окна с регулировкой интенсивности и
-  живым превью; частицы детерминированы по времени, без лишних аллокаций.
-- **Обложки треков.** Ручная обложка (кнопка «Обложка…» или перетаскивание картинки в окно)
-  имеет приоритет и сохраняется в `config.toml`. Если ручной обложки нет, плеер сам достаёт
-  встроенную обложку из метаданных: ID3v2 APIC/PIC (включая WAV `id3 `), FLAC PICTURE,
-  Ogg/Opus `METADATA_BLOCK_PICTURE` / `COVERART`, MP4 `covr`. Поддерживаются PNG, JPEG и GIF;
-  извлечённые обложки кешируются в `$XDG_CACHE_HOME/music-player/covers/`. Затем ищется
-  `cover`, `folder`, `front` или `album` рядом с треком. Обложка вращается в центре пластинки;
-  пластинка плавно раскручивается при воспроизведении и останавливается на паузе.
-- **Оверлей.** Отдельное прозрачное окно без рамки поверх всех окон. Это компактная
-  капсула, которая при включении появляется сверху по центру экрана, а затем **свободно
-  перетаскивается мышью** за карточку (куда угодно, хоть в угол); вокруг скруглённой карточки
-  нет чёрных краёв. Есть обложка, название/исполнитель, тонкая полоса прогресса с перемоткой
-  кликом/перетаскиванием, кнопки «Предыдущий», «Играть/Пауза», «Следующий» и закрытие.
-  Поддерживаются сквозные клики и регулировка непрозрачности; когда «Сквозные клики» включены,
-  мышь проходит насквозь и перетаскивание/кнопки отключаются — выключите их, чтобы двигать
-  оверлей. При запуске оверлей сам не появляется — его включают из плеера или настроек.
-- **Плейлист.** Добавление файлов и папок, удаление треков, очистка, перемешивание,
-  повтор текущего трека, перемотка, выбор аудиовыхода, автомасштабирование под размер окна.
-- **Настройки.** Богатые карточки настроек: путь к `config.toml`, сохранение/сброс, аудиовыход
-  и громкость, повтор трека, управление обложками, оверлей, погода. Автосохранение через
-  1,2 с после последнего изменения и при выходе. На Linux настройки лежат в
-  `~/.config/music-player/config.toml` (XDG), на Windows — в
-  `%APPDATA%\MusicPlayer\music-player\config\config.toml`.
+- **Player.** Playlist on the left (covers, titles, durations, active-track highlight, a
+  "Total tracks: N" counter), a large glassy **Now playing** card with a vinyl record and the
+  cover in the middle, a bottom mini-panel with a seek bar, volume and an expand button, and a
+  vertical tab strip on the right.
+- **Fast start and a smooth interface.** Files without active effects are not decoded fully
+  before playback: only the header is read and kira decodes audio as a stream while playing.
+  With active effects the file is decoded once on a worker thread and processed in a single
+  pass (a fast path for gain and 8D). Starting a track or changing effects never freezes the
+  window; position and pause state survive the change, and stale results are discarded by a
+  generation counter.
+- **Effects (vf_audio-fx).** Gain, speed up/slow down, nightcore, bass boost, reverb, echo and
+  an 8D panorama. The tab is built from cards with presets, a live equalizer bar and the
+  processing chain; processing runs on a background thread.
+- **Themes.** Nine built-in themes. The first launch uses the regular dark `dark` theme in the
+  spirit of Discord / TikTok / Roblox — no blue glow, no stars, no transparency. The other
+  themes are `cosmos`, `aurora`, `sakura`, `ocean`, `sunset`, `neon`, the light `pearl` theme
+  and `vietnam-pig` with a real photo of an adult fat Vietnamese pig. Any theme can be used as
+  a base and tweaked in a simple visual editor (name, 12 colors, corner radius, opacity,
+  effects) or in TOML.
+- **Window background.** Theme gradient, solid color, custom gradient, procedural glow or your
+  own **PNG / JPEG / GIF** image (animated GIFs play). The image is decoded on a background
+  thread and scaled cover-style; GIFs are limited to 96 frames and 1280 px width, static
+  images to 1920 px.
+- **Weather.** Procedural rain or snow over the window background, with adjustable intensity
+  and a live preview; particles are time-deterministic and avoid extra allocations.
+- **Track covers.** A manual cover (the **Cover…** button or dragging an image into the
+  window) has priority and is stored in `config.toml`. Without a manual cover the player
+  extracts embedded artwork from metadata: ID3v2 APIC/PIC (including WAV `id3 `), FLAC
+  PICTURE, Ogg/Opus `METADATA_BLOCK_PICTURE` / `COVERART`, MP4 `covr`. PNG, JPEG and GIF are
+  supported; extracted covers are cached in `$XDG_CACHE_HOME/music-player/covers/`. Next it
+  looks for `cover`, `folder`, `front` or `album` next to the track. The cover spins in the
+  middle of the record; the record smoothly spins up during playback and stops on pause.
+- **Overlay.** A separate transparent frameless window on top of all other windows. It is a
+  compact capsule that appears at the top center of the screen when enabled and can then be
+  **dragged freely with the mouse** by its card (anywhere, even into a corner); there are no
+  black edges around the rounded card. It shows the cover, title/artist, a thin progress bar
+  with click/drag seeking, Previous, Play/Pause, Next and close buttons. Click-through and
+  opacity are configurable; with click-through enabled the mouse passes through and dragging
+  and buttons are disabled — turn it off to move the overlay. The overlay does not appear on
+  startup; enable it from the player or settings.
+- **Playlist.** Add files and folders, remove tracks, clear, shuffle, repeat the current track,
+  seek, select the audio output, and auto-scale to the window size.
+- **Settings.** Rich settings cards: the `config.toml` path, save/reset, audio output and
+  volume, repeat, cover management, overlay and weather. Autosaves 1.2 s after the last change
+  and on exit. On Linux settings live in `~/.config/music-player/config.toml` (XDG); on
+  Windows in `%APPDATA%\MusicPlayer\music-player\config\config.toml`.
 
-## Интерфейс
+## Interface
 
-| Вкладка | Назначение |
+| Tab | Purpose |
 | --- | --- |
-| **Плеер** | Карточка «Сейчас играет»: обложка на пластинке, название, исполнитель, полоса позиции, кнопки «Перемешать», «Предыдущий», «Играть/Пауза», «Следующий», «Повтор», а также «Добавить файлы», «Скачать по ссылке», «Обложка…», «Убрать обложку», «Стоп». |
-| **Эффекты** | Карточки скорости/тона, усиления, bass boost, реверберации, эха, 8D-звука, пресеты, цепочка обработки и живой эквалайзер. |
-| **Темы** | Галерея всех встроенных тем с мини-превью, редактор фона (включая PNG / JPEG / GIF и погоду) и раздел «Своя тема» с простым визуальным редактором и TOML. |
-| **Настройки** | Карточки: путь к `config.toml`, сохранение/сброс, аудиовыход и громкость, повтор трека, обложки, оверлей. |
+| **Player** | The **Now playing** card: cover on the record, title, artist, position bar, Shuffle, Previous, Play/Pause, Next and Repeat buttons, plus **Add files**, **Download from link**, **Cover…**, **Remove cover** and **Stop**. |
+| **Effects** | Cards for speed/pitch, gain, bass boost, reverb, echo and 8D audio, presets, the processing chain and a live equalizer. |
+| **Themes** | A gallery of all built-in themes with mini previews, the background editor (including PNG / JPEG / GIF and weather) and a **Custom theme** section with a simple visual editor and TOML. |
+| **Settings** | Cards for the `config.toml` path, save/reset, audio output and volume, repeat, covers and the overlay. |
 
-Левая панель с плейлистом и нижняя мини-панель видны на всех вкладках. Слева внизу
-показано «Всего треков: N»; для треков, чья длительность уже известна, она отображается
-в строке плейлиста.
+The playlist panel on the left and the bottom mini-panel are visible on every tab. The lower
+left corner shows "Total tracks: N"; durations are shown in the playlist row once known.
 
-## Горячие клавиши
+## Keyboard shortcuts
 
-| Клавиши | Действие |
+| Keys | Action |
 | --- | --- |
-| `Пробел` | Играть / пауза |
-| `Ctrl+O` | Открыть окно выбора аудиофайлов |
-| `Ctrl+→` / `Ctrl+←` | Следующий / предыдущий трек |
-| `→` / `←` | Перемотка вперёд / назад на 5 секунд |
-| Мышь | Клик по строке плейлиста запускает трек; крестик при наведении удаляет его |
+| `Space` | Play / pause |
+| `Ctrl+O` | Open the audio file picker |
+| `Ctrl+→` / `Ctrl+←` | Next / previous track |
+| `→` / `←` | Seek forward / backward by 5 seconds |
+| Mouse | Click a playlist row to play it; the cross button on hover removes it |
 
-Перетаскивание в окно:
+Drag and drop into the window:
 
-- аудиофайлы или папки — добавляются в плейлист (если ничего не играло, запускается первый);
-- изображение PNG / JPEG / GIF — на вкладке «Темы» или без активного трека становится фоном
-  окна, иначе назначается обложкой текущего трека.
+- audio files or folders are added to the playlist (the first one starts if nothing was
+  playing);
+- a PNG / JPEG / GIF image becomes the window background on the **Themes** tab or when no
+  track is active, otherwise it becomes the current track's cover.
 
-## Эффекты
+## Effects
 
-Цепочка обработки: `SoundSource → stretch(tempo, pitch) → eq(bass_boost) → reverb(hall) →
-echo(300 мс) → gain → 8D (map)`.
+Processing chain: `SoundSource → stretch(tempo, pitch) → eq(bass_boost) → reverb(hall) →
+echo(300 ms) → gain → 8D (map)`.
 
-| Параметр | Диапазон / значения | Описание |
+| Parameter | Range / values | Description |
 | --- | --- | --- |
-| Скорость и высота | `normal`, `slow`, `speedup`, `nightcore` | 1.0×; 0.8× без смены тона; 1.25× без смены тона; 1.25× + тон 1.25× |
-| Усиление (`gain`) | 0.0…2.0 | 1.0 — без изменений |
-| `bass_boost` | вкл/выкл | Низкая полка +6 дБ ниже 120 Гц |
-| `reverb` | вкл/выкл | Концертный зал, wet 40 % |
-| `echo` | вкл/выкл | Задержка 300 мс, обратная связь 35 % |
-| `eight_d` | вкл/выкл | Вращение стереопанорамы, 8 секунд на оборот |
+| Speed and pitch | `normal`, `slow`, `speedup`, `nightcore` | 1.0×; 0.8× without pitch change; 1.25× without pitch change; 1.25× + 1.25× pitch |
+| Gain | 0.0…2.0 | 1.0 means no change |
+| `bass_boost` | on/off | Low shelf +6 dB below 120 Hz |
+| `reverb` | on/off | Concert hall, 40 % wet |
+| `echo` | on/off | 300 ms delay, 35 % feedback |
+| `eight_d` | on/off | Rotating stereo panorama, 8 seconds per revolution |
 
-Draft-состояние эффектов применяется после отпускания ползунка, чтобы перетаскивание не
-запускало пересчёт на каждом кадре.
+The draft effect state is applied after releasing a slider, so dragging does not trigger
+recomputation on every frame.
 
-## Темы и фоны
+## Themes and backgrounds
 
-Встроенные темы рисуются кодом: градиент, а для «космических» тёмных тем — мягкие пятна
-свечения акцентного цвета и детерминированное звёздное поле. У темы `dark` («Тёмная», по
-умолчанию) все эффекты отключены: только спокойный тёмно-серый градиент без синего глоу.
-Светлая тема `pearl` использует светлую палитру. Тема `vietnam-pig` использует чёрно-серую
-палитру и фото свиньи как фон.
+Built-in themes are drawn in code: a gradient, and for the "space" dark themes soft accent
+glow spots and a deterministic star field. The `dark` theme (the default) has all effects
+disabled: only a calm dark-gray gradient with no blue glow. The light `pearl` theme uses a
+light palette. The `vietnam-pig` theme uses a black-gray palette and a pig photo as its
+background.
 
-В разделе «Своя тема» во вкладке «Темы» можно выбрать любую встроенную тему как основу,
-поменять название, цвета, скругление, прозрачность и эффекты — окно обновляется сразу.
-Переключатели реально меняют интерфейс, фон и оверлей:
+In the **Custom theme** section of the **Themes** tab you can pick any built-in theme as a base
+and change its name, colors, corner radius, opacity and effects — the window updates
+immediately. The switches really change the interface, background and overlay:
 
-- **Свечение** (`glow`) — мягкий акцентный ореол вокруг карточек, кнопок и активных
-  элементов, светящиеся пятна и звёзды на фоне, ореол вокруг обложки в оверлее.
-- **Матовое стекло** (`blur`) — панели и карточки становятся полупрозрачными с верхним
-  бликом и внутренним ободком, на фоне появляются дымка, диагональные полосы и крупинки
-  «мороза», в оверлее — полупрозрачная капсула с бликом.
-- **Неон** (`neon`) — яркая двойная акцентная обводка карточек, кнопок, ползунков и
-  оверлея, неоновая перспективная сетка с линией горизонта на фоне.
-- **Пиксельная рамка** (`pixel_frame`) — квадратные углы, ступенчатые 8-битные уголки на
-  карточках и кнопках, пиксельная мозаика и крупные скобки по краям фона, квадратные
-  кнопки и полоса перемотки в оверлее.
+- **Glow** (`glow`) — a soft accent halo around cards, buttons and active elements, glowing
+  spots and stars in the background, and a halo around the cover in the overlay.
+- **Frosted glass** (`blur`) — panels and cards become translucent with a top highlight and an
+  inner rim, the background gains haze, diagonal streaks and "frost" grains, and the overlay
+  becomes a translucent capsule with a highlight.
+- **Neon** (`neon`) — a bright double accent outline for cards, buttons, sliders and the
+  overlay, plus a neon perspective grid with a horizon line in the background.
+- **Pixel frame** (`pixel_frame`) — square corners, stepped 8-bit corners on cards and
+  buttons, a pixel mosaic and large brackets around the background edges, and square buttons
+  and a square seek bar in the overlay.
 
-У темы `dark` все четыре эффекта выключены, поэтому она остаётся плоской и спокойной. Для
-продвинутого редактирования ниже есть TOML: поддерживаются цвета `#RRGGBB` / `#RRGGBBAA`,
-`radius`, `opacity` и параметры `[overlay]`.
+The `dark` theme keeps all four effects off, so it stays flat and calm. For advanced editing
+there is TOML below: colors `#RRGGBB` / `#RRGGBBAA`, `radius`, `opacity` and `[overlay]`
+parameters are supported.
 
-Фон выбирается во вкладке «Темы» → «Фон окна»:
+The background is selected on the **Themes** tab → **Window background**:
 
-- «Как в теме»;
-- «Сплошной цвет»;
-- «Градиент» (два цвета и угол);
-- «Свечение (процедурное)»;
-- «Картинка или GIF» (путь или кнопка «Выбрать файл…»);
-- погода поверх фона: без осадков, дождь или снег с ползунком интенсивности.
+- "As in theme";
+- "Solid color";
+- "Gradient" (two colors and an angle);
+- "Glow (procedural)";
+- "Image or GIF" (a path or the **Choose file…** button);
+- weather on top of the background: off, rain or snow with an intensity slider.
 
-## Настройки и конфигурация
+## Settings and configuration
 
-Файл настроек: `$XDG_CONFIG_HOME/music-player/config.toml` (по умолчанию
-`~/.config/music-player/config.toml`). Основные поля:
+Settings file: `$XDG_CONFIG_HOME/music-player/config.toml` (by default
+`~/.config/music-player/config.toml` on Linux; on Windows
+`%APPDATA%\MusicPlayer\music-player\config\config.toml`). Main fields:
 
-- `theme_id`, `custom_theme`, `theme_toml` — выбранная тема и её TOML;
-- `background` — тип и параметры фона (`[background]`), включая `path` для картинки/GIF;
-- `volume`, `muted`, `device` — громкость, без звука и имя аудиовыхода;
-- `effects` — сохранённые эффекты (`[effects]`);
-- `repeat` — повтор текущего трека по окончании;
-- `queue`, `last_track` — восстановление плейлиста и выбранного трека при запуске;
-- `covers` — таблица `путь_к_треку = путь_к_обложке` (`[covers]`);
-- `overlay_click_through`, `overlay_opacity` — поведение компактного оверлея;
-- `weather`, `weather_intensity` — погода (`off`, `rain`, `snow`) и её плотность.
+- `theme_id`, `custom_theme`, `theme_toml` — the selected theme and its TOML;
+- `background` — the background type and parameters (`[background]`), including `path` for an
+  image/GIF;
+- `volume`, `muted`, `device` — volume, mute and audio output name;
+- `effects` — saved effects (`[effects]`);
+- `repeat` — repeat the current track when it ends;
+- `queue`, `last_track` — restoring the playlist and selected track on startup;
+- `covers` — a `track_path = cover_path` table (`[covers]`);
+- `overlay_click_through`, `overlay_opacity` — compact overlay behaviour;
+- `weather`, `weather_intensity` — weather (`off`, `rain`, `snow`) and its density.
 
-## Ссылки и загрузка треков
+## Links and track downloads
 
-Окошко «Скачать по ссылке» понимает:
+The **Download from link** window understands:
 
-- страницы **YouTube**, **VK**, **SoundCloud** и другие сайты, которые умеет `yt-dlp`
-  (если `yt-dlp` не найден в `PATH`, `~/.local/bin` или системных каталогах, плеер сам
-  скачает его в `~/.local/share/music-player/bin` и сразу запустит);
-- прямые ссылки на `mp3`, `ogg`, `flac`, `wav`, `mp4`, `m4a` (запасной путь через
-  `curl` или `wget`, если `yt-dlp` не установлен).
+- **YouTube**, **VK**, **SoundCloud** pages and other sites supported by `yt-dlp` (if `yt-dlp`
+  is not found in `PATH`, `~/.local/bin` or system directories, the player downloads it into
+  `~/.local/share/music-player/bin` and runs it right away);
+- direct links to `mp3`, `ogg`, `flac`, `wav`, `mp4`, `m4a` (a fallback through `curl` or
+  `wget` when `yt-dlp` is not installed).
 
-Куда сохраняется файл: `~/Music/Music Player` на Linux (если есть `XDG_MUSIC_DIR` —
-используется он; иначе `~/Downloads/Music Player` или `~/Music/Music Player`) или
-`C:\Users\<вы>\Music\Music Player` на Windows. Имя файла берётся из названия
-ролика у `yt-dlp` или из последнего сегмента ссылки; при совпадении добавляется ` (2)`, ` (3)`.
-Ссылка проверяется перед запуском: допускаются только `http://` и `https://` без пробелов и
-переводов строк, а внешние команды получают её после `--`, поэтому она не может стать
-дополнительным флагом. Для `yt-dlp` плейлисты отключены (`--no-playlist`) — скачивается один
-трек. Установщик `install.sh` кладёт `yt-dlp` в `~/.local/bin`, `install.ps1` — `yt-dlp.exe` в
-`%LOCALAPPDATA%\music-player\bin`, а если плеер запущен без установщика — он сам скачает
-`yt-dlp` при первой загрузке по ссылке (на Linux нужны `curl` или `wget` и `python3`, на
-Windows — только встроенный `curl.exe`).
+Where the file is saved: `~/Music/Music Player` on Linux (if `XDG_MUSIC_DIR` exists, it is
+used; otherwise `~/Downloads/Music Player` or `~/Music/Music Player`) or
+`C:\Users\<you>\Music\Music Player` on Windows. The file name comes from the video title
+returned by `yt-dlp` or from the last URL segment; on a collision ` (2)`, ` (3)` is appended.
+The link is validated before use: only `http://` and `https://` without spaces or line breaks
+are accepted, and external commands receive it after `--`, so it cannot become an extra flag.
+Playlists are disabled for `yt-dlp` (`--no-playlist`) — a single track is downloaded.
+`install.sh` installs `yt-dlp` into `~/.local/bin`; `install.ps1` installs `yt-dlp.exe` into
+`%LOCALAPPDATA%\music-player\bin`; and if the player runs without an installer it downloads
+`yt-dlp` itself on the first link download (Linux needs `curl` or `wget` and `python3`,
+Windows only needs the built-in `curl.exe`).
 
-## Сборка из исходников
+## Building from source
 
-Требуется Rust 1.100.1 (зафиксирован в CI) и системные библиотеки. Для ссылок на YouTube/VK
-нужны `curl` или `wget` и `python3` (плеер сам скачает `yt-dlp` при первой загрузке; можно
-поставить и системный `yt-dlp`, а для конвертации в mp3 — `ffmpeg`). Прямые ссылки на аудио
-работают с `curl` или `wget`. Для обычного запуска без сборки используйте `install.sh` выше.
+Rust 1.100.1 (pinned in CI) and system libraries are required. For YouTube/VK links you need
+`curl` or `wget` and `python3` (the player downloads `yt-dlp` itself on first use; a system
+`yt-dlp` also works, and `ffmpeg` is needed for mp3 conversion). Direct audio links work with
+`curl` or `wget`. To run the app without building, use `install.sh` above.
 
 Arch Linux:
 
@@ -294,7 +298,7 @@ sudo apt-get install -y build-essential pkg-config \
   libgl1-mesa-dev libegl1-mesa-dev libfontconfig1-dev libfreetype6-dev
 ```
 
-Сборка и проверки:
+Build and checks:
 
 ```bash
 cargo build --release --locked -p music-player
@@ -303,53 +307,54 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo fmt --all -- --check
 ```
 
-Готовый бинарник: `target/release/music-player`. `Cargo.lock` хранится в репозитории;
-сборка выполняется строго с `--locked`. Иконка приложения (из `packaging/music-player.svg`)
-встроена в бинарник для панели задач и окна.
+The binary is `target/release/music-player`. `Cargo.lock` is committed and builds use
+`--locked` strictly. The application icon (from `packaging/music-player.svg`) is embedded into
+the binary for the taskbar and window.
 
-### Сборка для Windows
+### Building for Windows
 
-Нужны Windows 10/11 x64, Rust `1.100.1` с target `x86_64-pc-windows-msvc` и Visual Studio
-Build Tools (C++ linker и `rc.exe`). Дополнительные системные библиотеки не требуются:
-звук идёт через WASAPI (cpal), шрифты и иконка встроены.
+You need Windows 10/11 x64, Rust `1.100.1` with the `x86_64-pc-windows-msvc` target and Visual
+Studio Build Tools (the C++ linker and `rc.exe`). No extra system libraries are required:
+audio goes through WASAPI (cpal), and fonts and the icon are embedded.
 
 ```powershell
 cargo build --release --locked -p music-player
 ```
 
-Получится `target\release\music-player.exe` с иконкой и версией внутри файла; в release
-сборке нет консольного окна (`windows_subsystem = "windows"`). Кросс-сборка из Linux возможна
-через `cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p music-player`
-(нужны `cargo-xwin`, `llvm-rc` и сеть для загрузки MSVC CRT).
+This produces `target\release\music-player.exe` with the icon and version metadata inside the
+file; release builds have no console window (`windows_subsystem = "windows"`). Cross-building
+from Linux is possible with
+`cargo xwin build --locked --release --target x86_64-pc-windows-msvc -p music-player`
+(requires `cargo-xwin`, `llvm-rc` and network access to download the MSVC CRT).
 
-## Упаковка
+## Packaging
 
-Файлы упаковки лежат в `packaging/`, а простые установщики — `install.sh` (Linux) и
-`install.ps1` (Windows) в корне:
+Packaging files live in `packaging/`, and the beginner-friendly installers are `install.sh`
+(Linux) and `install.ps1` (Windows) in the repository root:
 
-- `install.sh` — установка для новичков: AppImage последнего релиза, распаковка без FUSE,
-  лаунчер, ярлык в меню, иконка, `yt-dlp` и автозапуск;
-- `install.ps1` — установка для Windows: zip последнего релиза, распаковка в
-  `%LOCALAPPDATA%\Programs\music-player`, ярлыки в «Пуск» и на рабочем столе, `yt-dlp.exe`
-  и автозапуск;
-- `packaging/windows/README.txt` — английская инструкция для Windows-архива;
-- `packaging/windows/README.ru.txt` — русская инструкция для Windows-архива;
-- `music-player.desktop` — ярлык рабочего стола (`Exec=music-player`, `Icon=music-player`);
-- `music-player.svg` — векторная иконка (нарисована вручную, без растровых ресурсов);
-- `music-player.png` — растровая версия иконки 512×512;
-- `crates/app/assets/music-player.ico` — многоразмерная Windows-иконка (16–256 px),
-  встраивается в `music-player.exe` скриптом сборки `crates/app/build.rs`;
-- `make-appimage.sh` — сборка AppImage x86_64 через `appimagetool` 12
-  (скачивается с GitHub, SHA-256 проверяется, запуск через `--appimage-extract-and-run`;
-  `AppRun` выставляет `LD_LIBRARY_PATH` на `usr/lib` внутри образа);
-- `PKGBUILD` — пакет Arch Linux из исходного архива `music-player-$pkgver.tar.gz`
-  (в репозитории `sha256sums=('SKIP')`, CI подставляет реальную сумму);
-- `music-player.spec` — spec-файл RPM для сборки из исходного архива через `rpmbuild`.
+- `install.sh` — beginner install: the latest AppImage, FUSE-free extraction, launcher, menu
+  entry, icon, `yt-dlp` and auto-start;
+- `install.ps1` — Windows install: the latest zip, extraction into
+  `%LOCALAPPDATA%\Programs\music-player`, Start menu and desktop shortcuts, `yt-dlp.exe` and
+  auto-start;
+- `packaging/windows/README.txt` — English guide placed inside the Windows archive;
+- `packaging/windows/README.ru.txt` — Russian guide placed inside the Windows archive;
+- `music-player.desktop` — desktop entry (`Exec=music-player`, `Icon=music-player`);
+- `music-player.svg` — vector icon (hand-drawn, no raster resources);
+- `music-player.png` — 512×512 raster version of the icon;
+- `crates/app/assets/music-player.ico` — multi-size Windows icon (16–256 px), embedded into
+  `music-player.exe` by the `crates/app/build.rs` build script;
+- `make-appimage.sh` — x86_64 AppImage build via `appimagetool` 12 (downloaded from GitHub,
+  SHA-256 verified, executed through `--appimage-extract-and-run`; `AppRun` points
+  `LD_LIBRARY_PATH` at `usr/lib` inside the image);
+- `PKGBUILD` — Arch Linux package from the source archive `music-player-$pkgver.tar.gz` (the
+  repository has `sha256sums=('SKIP')`, CI substitutes the real checksum);
+- `music-player.spec` — RPM spec for building from the source archive through `rpmbuild`.
 
-Примеры команд:
+Example commands:
 
 ```bash
-# AppImage (нужны curl, sha256sum, squashfs-tools)
+# AppImage (requires curl, sha256sum, squashfs-tools)
 VERSION=0.3.1
 packaging/make-appimage.sh "$VERSION" target/release/music-player \
   "dist/music-player-$VERSION-x86_64.AppImage"
@@ -357,90 +362,90 @@ packaging/make-appimage.sh "$VERSION" target/release/music-player \
 # DEB (cargo-deb 3.8.0)
 cargo deb --locked --no-build --package music-player --output dist
 
-# RPM (cargo-generate-rpm 0.21.1; для workspace указывается путь к крейту)
+# RPM (cargo-generate-rpm 0.21.1; use the crate path in a workspace)
 cargo generate-rpm --package crates/app --output dist
 
-# Исходный архив для PKGBUILD / RPM spec
+# Source archive for PKGBUILD / the RPM spec
 git archive --format=tar.gz --prefix=music-player-$VERSION/ \
   -o dist/music-player-$VERSION.tar.gz HEAD
 
-# Windows-архив (после сборки на Windows или кросс-сборки через cargo xwin)
+# Windows archive (after a Windows build or a cargo xwin cross-build)
 cargo build --release --locked -p music-player --target x86_64-pc-windows-msvc
 mkdir -p dist/windows
 cp target/x86_64-pc-windows-msvc/release/music-player.exe dist/windows/
 cp crates/app/assets/music-player.ico packaging/windows/README.txt \
-  packaging/music-player.png LICENSE dist/windows/
+  packaging/windows/README.ru.txt packaging/music-player.png LICENSE dist/windows/
 (cd dist/windows && zip -r ../music-player-$VERSION-windows-x86_64.zip .)
 ```
 
-## CI и релизы
+## CI and releases
 
-`.github/workflows/release.yml` запускается на push тегов `v*` (например, `v0.3.1`) и
-вручную через `workflow_dispatch` (версия должна совпадать с версией в `Cargo.toml`).
-Окружения: `ubuntu-22.04` (Rust `1.100.1`, `cargo-deb 3.8.0`, `cargo-generate-rpm 0.21.1`)
-и `windows-latest` (Rust `1.100.1`, MSVC).
+`.github/workflows/release.yml` runs on `v*` tag pushes (for example `v0.3.1`) and manually
+through `workflow_dispatch` (the version must match the version in `Cargo.toml`). Environments:
+`ubuntu-22.04` (Rust `1.100.1`, `cargo-deb 3.8.0`, `cargo-generate-rpm 0.21.1`) and
+`windows-latest` (Rust `1.100.1`, MSVC).
 
-Workflow состоит из трёх job'ов:
+The workflow has three jobs:
 
-1. **linux** — ставит системные зависимости и закреплённые инструменты, запускает
-   `cargo clippy --locked --all-targets -- -D warnings` и `cargo test --locked --workspace`,
-   собирает release-бинарник, исходный архив `music-player-$VERSION.tar.gz`, AppImage, DEB и
-   RPM, готовит `PKGBUILD` с подставленным `pkgver` и SHA-256 архива;
-2. **windows** — запускает clippy и тесты, собирает `music-player.exe`, упаковывает
-   `music-player-$VERSION-windows-x86_64.zip` (exe, иконка, английский и русский README, PNG, LICENSE);
-3. **publish** (только для тега) — скачивает оба набора артефактов, считает
-   `SHA256SUMS` по всем файлам и публикует GitHub Release (AppImage, DEB, RPM, PKGBUILD,
-   исходник, Windows-zip и контрольные суммы). Для ручного запуска публикация не происходит,
-   а артефакты остаются в workflow.
+1. **linux** — installs system dependencies and pinned tools, runs
+   `cargo clippy --locked --all-targets -- -D warnings` and `cargo test --locked --workspace`,
+   builds the release binary, the `music-player-$VERSION.tar.gz` source archive, the AppImage,
+   DEB and RPM, and prepares a `PKGBUILD` with the substituted `pkgver` and source SHA-256;
+2. **windows** — runs clippy and tests, builds `music-player.exe`, and packages
+   `music-player-$VERSION-windows-x86_64.zip` (exe, icon, English and Russian READMEs, PNG,
+   LICENSE);
+3. **publish** (tags only) — downloads both artifact sets, computes `SHA256SUMS` over every
+   file and publishes the GitHub Release (AppImage, DEB, RPM, PKGBUILD, source archive,
+   Windows zip and checksums). Manual runs do not publish; their artifacts stay in the
+   workflow.
 
-## Структура проекта
+## Project layout
 
 ```text
-README.en.md — English documentation
+README.ru.md — Russian documentation
 crates/
-  app/      — приложение eframe/egui: состояние, воркеры подготовки звука, загрузка по
-              ссылкам, встроенные шрифты, фоны, погода, обложки (ручные + встроенные из
-              метаданных), выбор изображений, настройки, темы и вкладки интерфейса
-  audio/    — обёртка над kira/cpal: декодирование (mp3/ogg/flac/wav/mp4/m4a), подготовка
-              трека с эффектами, плеер, очередь воспроизведения, оценка BPM
-  theme/    — модель темы, девять встроенных тем, сериализация TOML, оверлей-эффекты
-  overlay/  — отдельное прозрачное перетаскиваемое окно оверлея (egui viewport)
-packaging/  — desktop-файл, SVG/PNG/ICO-иконки, PKGBUILD, RPM spec, скрипт AppImage,
-              README для Windows-архива (English + Russian)
-install.sh  — простая установка готового релиза для новичков (Linux)
-install.ps1 — простая установка готового релиза для новичков (Windows)
-.github/    — workflow релизной сборки (Linux + Windows + публикация)
+  app/      — eframe/egui application: state, audio preparation workers, link downloads,
+              bundled fonts, backgrounds, weather, covers (manual + embedded metadata),
+              image picker, settings, themes and interface tabs
+  audio/    — kira/cpal wrapper: decoding (mp3/ogg/flac/wav/mp4/m4a), preparing a track with
+              effects, player, playback queue, BPM estimation
+  theme/    — theme model, nine built-in themes, TOML serialization, overlay effects
+  overlay/  — the separate transparent draggable overlay window (egui viewport)
+packaging/  — desktop entry, SVG/PNG/ICO icons, PKGBUILD, RPM spec, AppImage script,
+              English and Russian READMEs for the Windows archive
+install.sh  — beginner install of a ready-made release (Linux)
+install.ps1 — beginner install of a ready-made release (Windows)
+.github/    — release build workflow (Linux + Windows + publishing)
 ```
 
+## Asset credits
 
-## Авторство ресурсов
-
-Фото для темы «Вьетнамская свинка»: **«Lợn ỉ»** (взрослая толстая вьетнамская свинья),
-автор Hector Garcia, лицензия
-[CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), источник —
+Photo for the "Vietnamese pig" theme: **"Lợn ỉ"** (an adult fat Vietnamese pig) by Hector
+Garcia, licensed under
+[CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), source —
 [Wikimedia Commons](https://commons.wikimedia.org/wiki/File:L%C6%A1n_%E1%BB%89.jpg).
-Файл `crates/app/assets/vietnam-pig.jpg` масштабирован и пережат без изменения содержания;
-сам файл распространяется на условиях CC BY-SA 2.0.
+The file `crates/app/assets/vietnam-pig.jpg` was scaled and recompressed without changing its
+content; the file itself is distributed under CC BY-SA 2.0.
 
-Шрифты (встроены в бинарник из `crates/app/assets/fonts/`):
+Fonts (embedded into the binary from `crates/app/assets/fonts/`):
 
 - **Nunito** — Copyright 2014 The Nunito Project Authors
-  (<https://github.com/googlefonts/nunito>), лицензия
-  [SIL Open Font License 1.1](crates/app/assets/fonts/OFL-Nunito.txt), файл
+  (<https://github.com/googlefonts/nunito>), licensed under the
+  [SIL Open Font License 1.1](crates/app/assets/fonts/OFL-Nunito.txt), file
   `Nunito-Regular.ttf`.
 - **Comfortaa** — Copyright 2011 The Comfortaa Project Authors
-  (<https://github.com/alexeiva/comfortaa>), лицензия
-  [SIL Open Font License 1.1](crates/app/assets/fonts/OFL-Comfortaa.txt), файл
+  (<https://github.com/alexeiva/comfortaa>), licensed under the
+  [SIL Open Font License 1.1](crates/app/assets/fonts/OFL-Comfortaa.txt), file
   `Comfortaa-Regular.ttf`.
 
-Иконка приложения (`packaging/music-player.svg`) нарисована вручную и распространяется под
-лицензией проекта.
+The application icon (`packaging/music-player.svg`) is hand-drawn and distributed under the
+project license.
 
-## Лицензия
+## License
 
-Проект распространяется под лицензией **GNU General Public License v3.0 or later**
-(`GPL-3.0-or-later`). Полный текст — в файле [`LICENSE`](LICENSE).
+This project is distributed under the **GNU General Public License v3.0 or later**
+(`GPL-3.0-or-later`). The full text is in [`LICENSE`](LICENSE).
 
-Встроенные шрифты Nunito и Comfortaa распространяются отдельно по лицензии SIL Open Font
-License 1.1 (файлы `OFL-Nunito.txt` и `OFL-Comfortaa.txt`); фото темы «Вьетнамская свинка» —
-по CC BY-SA 2.0 (см. раздел «Авторство ресурсов» выше).
+The embedded Nunito and Comfortaa fonts are distributed separately under the SIL Open Font
+License 1.1 (`OFL-Nunito.txt` and `OFL-Comfortaa.txt`); the "Vietnamese pig" theme photo is
+under CC BY-SA 2.0 (see "Asset credits" above).
